@@ -227,7 +227,7 @@ export function digitalCode(e: PEntry): string {
 /** Текст выгрузки: строка на метод, тиражи от самого дальнего к ближайшему через «;».
  * days = 0 — все тиражи архива, по которым есть хотя бы одно предсказание (история на весь архив +
  * журнал); иначе — тиражи последних days дней. */
-export function digitalExport(slug: string, title: string, days: number, now = Date.now()): string {
+export function digitalExport(slug: string, title: string, days: number, now = Date.now(), count = 0): string {
   const by = checkedEntries(slug)
   const h = readHistory(slug)
   const times = new Map(drawList(slug).map((d) => [d.no, d.time]))
