@@ -232,13 +232,13 @@ export function digitalExport(slug: string, title: string, days: number, now = D
   const h = readHistory(slug)
   const times = new Map(drawList(slug).map((d) => [d.no, d.time]))
   const cut = resetTime(slug)
-  const since = days > 0 ? now - days * 86_400_000 : 0
+  const since = days > 0 && count <= 0 ? now - days * 86_400_000 : 0
   // время тиража — из архива; если тиража там нет, из самой записи
   const entryTime = new Map<number, number>()
   for (const e of by.values()) if (!entryTime.has(e.draw_no)) entryTime.set(e.draw_no, parseDate(e.draw_date))
   const inPeriod = (no: number) => {
     const time = times.get(no) ?? entryTime.get(no) ?? 0
-    return time >= since && time >= cut
+    return (count > 0 || time >= since) && time >= cut
   }
   // код по «метод:тираж»: история, поверх неё — анализ за период и журнал
   const codes = new Map<string, string>()
@@ -259,8 +259,9 @@ export function digitalExport(slug: string, title: string, days: number, now = D
     codes.set(key, digitalCode(e))
     all.add(e.draw_no)
   }
-  const nos = [...all].sort((a, b) => a - b)
-  const period = days > 0 ? `за ${days} дн.` : 'все тиражи архива'
+  const sortedNos = [...all].sort((a, b) => a - b)
+  const nos = count > 0 ? sortedNos.slice(-count) : sortedNos
+  const period = count > 0 ? `за последние ${count} тиражей` : days > 0 ? `за ${days} дн.` : 'все тиражи архива'
   const lines = [
     `# ${title} — прогнозы в цифровом виде: ${period}`,
     '# Строка — метод; тиражи от самого дальнего к ближайшему через «;».',
