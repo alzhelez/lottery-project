@@ -118,7 +118,7 @@ export function JournalPanel({ info }: { info: Info }) {
         </a>
         <label className="budget digital-count-label">Количество тиражей <input type="number" min={1} max={100000} step={1} value={exportDraws} onChange={(e) => setExportDraws(Math.max(1, Math.min(100000, Number(e.target.value) || 1)))} data-testid="digital-draw-count" /></label>
         <a className="btn btn-ghost" data-testid="digital-export-count" href={`/api/games/${info.slug}/digital?draws=${exportDraws}`} download>
-          Выгрузить за {exportDraws} тиражей
+          Выгрузить за {exportDraws} {plural(exportDraws, 'тираж', 'тиража', 'тиражей')}
         </a>
         <span className="muted small">
           Текстовый файл: строка на метод (ФП, ЛМА, КМ, ПиХ, РБ, ЗС, НВ), тиражи от дальнего к ближайшему через «;»,
