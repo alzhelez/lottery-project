@@ -89,7 +89,6 @@ export function JournalPanel({ info }: { info: Info }) {
     byNo.get(e.draw_no)!.push(e)
   }
   for (const g of groups) g.items.sort((a, b) => (ORDER.indexOf(a.source) + 9) % 9 - (ORDER.indexOf(b.source) + 9) % 9)
-  const lastNo = info.last?.no ?? 0
   // фильтр — по всем источникам списка, включая те, что есть только в анализе за период
   const chips = ORDER.filter((s) => data.entries.some((e) => e.source === s))
     .map((s) => [s, data.entries.find((e) => e.source === s)!.source_title])
@@ -112,7 +111,7 @@ export function JournalPanel({ info }: { info: Info }) {
         <a className="btn" data-testid="digital-export" href={`/api/games/${info.slug}/digital?days=${exportDays}`} download>
           Выгрузить прогнозы в цифровом виде
         </a>
-        <label className="budget digital-count-label">За тиражей <input type="number" min={1} max={100000} step={1} value={exportDraws} onChange={(e) => setExportDraws(Math.max(1, Math.min(100000, Number(e.target.value) || 1)))} data-testid="digital-draw-count" /></label>
+        <label className="budget digital-count-label">Количество тиражей <input type="number" min={1} max={100000} step={1} value={exportDraws} onChange={(e) => setExportDraws(Math.max(1, Math.min(100000, Number(e.target.value) || 1)))} data-testid="digital-draw-count" /></label>
         <a className="btn btn-ghost" data-testid="digital-export-count" href={`/api/games/${info.slug}/digital?draws=${exportDraws}`} download>
           Выгрузить за {exportDraws} тиражей
         </a>
