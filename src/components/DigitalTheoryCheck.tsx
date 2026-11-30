@@ -11,7 +11,7 @@ interface NextPayload {
   least?: { numbers?: number[][] | null } | null
 }
 interface ParsedRow { short: string; title: string; source: string; masks: string[] }
-interface ResultRow { short: string; title: string; blocks: number[][] }
+interface ResultRow { short: string; title: string; slots: Array<Array<number | null>> }
 interface TheoryResult { drawNo: number | null; rows: ResultRow[]; blocks: number[][]; repeated: number[][] }
 
 const METHODS: Record<string, { source: string; title: string }> = {
@@ -82,19 +82,14 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
         if (numbers.length !== 2 || !Array.isArray(numbers[0]) || !Array.isArray(numbers[1]) || numbers[0].length !== row.masks[0].length || numbers[1].length !== row.masks[1].length) {
           throw new Error('Формат прогноза «' + row.short + '» не совпадает с маской 4/4. Проверка рассчитана на игру с двумя блоками по четыре числа.')
         }
-        const selected = row.masks.map((mask, blockIndex) => {
-          const picked: number[] = []
-          for (let i = 0; i < mask.length; i++) {
-            if (mask[i] === '1') {
-              const number = numbers[blockIndex][i]
-              picked.push(number)
-              selectedByBlock[blockIndex].push(number)
-              counts.set(number, (counts.get(number) ?? 0) + 1)
-            }
-          }
-          return picked
-        })
-        output.push({ short: row.short, title: row.title, blocks: selected })
+        const slots = row.masks.map((mask, blockIndex) => mask.split('').map((bit, i) => {
+          if (bit !== '1') return null
+          const number = numbers[blockIndex][i]
+          selectedByBlock[blockIndex].push(number)
+          counts.set(number, (counts.get(number) ?? 0) + 1)
+          return number
+        }))
+        output.push({ short: row.short, title: row.title, slots })
       }
       const unique = selectedByBlock.map((block) => [...new Set(block)].sort((a, b) => a - b))
       const repeated = unique.map((block) => block.filter((number) => (counts.get(number) ?? 0) > 1))
@@ -139,7 +134,16 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
                 <div className="digital-theory-row" key={row.short}>
                   <b>{row.short} — {row.title}</b>
                   <span className="muted">Прогноз после обработки:</span>
-                  <BlockBalls blocks={row.blocks} tone="plain" size="sm" />
+                  <span className="digital-mask-output">
+                    {row.slots.map((block, blockIndex) => (
+                      <span className="digital-mask-block" key={blockIndex}>
+                        {blockIndex > 0 && <span className="block-sep" aria-hidden>|</span>}
+                        {block.map((number, index) => number == null
+                          ? <span className="digital-mask-empty" key={index}>.</span>
+                          : <span className="ball ball-plain" key={index}>{number}</span>)}
+                      </span>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>
