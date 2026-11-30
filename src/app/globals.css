@@ -366,3 +366,7 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .journal-actual { min-width: 14rem; width: 18rem; white-space: nowrap; }
 .digital-count-label input { width: 6rem; }
 @media (max-width: 680px) { .digital-theory-row { grid-template-columns: 1fr; gap: .25rem; } .digital-theory-dialog { padding: 1rem; } }
+
+.digital-mask-output { display: inline-flex; align-items: center; gap: .45rem; }
+.digital-mask-block { display: inline-flex; align-items: center; gap: .32rem; }
+.digital-mask-empty { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; color: var(--muted); font-weight: 600; }
