@@ -114,7 +114,7 @@ test('анализ: тесты случайности и сравнение ме
   await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(1)
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
-  expect(await digitalExport.text()).toContain('за последние 1 тиражей')
+  expect(await digitalExport.text()).toContain('за последний тираж')
   await page.getByRole('button', { name: 'Закрыть окно' }).click()
   for (const id of ['next-analysis_best', 'next-golden', 'next-chaos', 'next-archive']) await expect(page.getByTestId(id)).toHaveCount(0)
   // пока метод один, общих чисел не выделяем: «Ф» повторяет «К»
