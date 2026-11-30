@@ -352,3 +352,17 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .src-title { font-weight: 600; margin-bottom: .35rem; }
 .next-least { border: 1px dashed var(--line); border-radius: var(--radius-s); padding: .8rem 1rem; margin: .4rem 0 .8rem; }
 .next-least h3 { margin: 0 0 .2rem; }
+
+
+/* Проверка цифровой теории */
+.digital-theory-dialog { width: min(920px, 94vw); max-height: 88vh; overflow-y: auto; }
+.digital-theory-dialog .modal-head h2 { margin: 0; font-size: 1.25rem; }
+.digital-theory-input { display: block; width: 100%; min-height: 15rem; margin: .8rem 0; padding: .8rem; font: .9rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.digital-theory-results { margin-top: 1.2rem; border-top: 1px solid var(--line-soft); padding-top: .8rem; }
+.digital-theory-rows { display: grid; gap: .55rem; }
+.digital-theory-row { display: grid; grid-template-columns: minmax(12rem, 1fr) auto minmax(10rem, 1fr); align-items: center; gap: .6rem; padding: .5rem 0; border-bottom: 1px solid var(--line-soft); }
+.digital-theory-total { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .8rem; background: var(--card-2); border-radius: var(--radius-s); }
+.ball-repeat { box-shadow: 0 0 0 2px var(--card), 0 0 0 4.5px var(--warn), 0 3px 12px rgba(242, 179, 61, .38); }
+.journal-actual { min-width: 14rem; width: 18rem; white-space: nowrap; }
+.digital-count-label input { width: 6rem; }
+@media (max-width: 680px) { .digital-theory-row { grid-template-columns: 1fr; gap: .25rem; } .digital-theory-dialog { padding: 1rem; } }
