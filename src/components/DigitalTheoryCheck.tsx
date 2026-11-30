@@ -79,7 +79,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
       for (const row of rows) {
         const numbers = forecasts.get(row.source)
         if (!numbers) throw new Error('Для «' + row.short + ' — ' + row.title + '» нет прогноза на текущий тираж. Сначала пересчитайте анализ или запустите соответствующий метод.')
-        if (numbers.length !== 2 || numbers.some((block, i) => !Array.isArray(block) || block.length !== row.masks[i].length)) {
+        if (numbers.length !== 2 || !Array.isArray(numbers[0]) || !Array.isArray(numbers[1]) || numbers[0].length !== row.masks[0].length || numbers[1].length !== row.masks[1].length) {
           throw new Error('Формат прогноза «' + row.short + '» не совпадает с маской 4/4. Проверка рассчитана на игру с двумя блоками по четыре числа.')
         }
         const selected = row.masks.map((mask, blockIndex) => {
