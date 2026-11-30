@@ -11,8 +11,8 @@ interface NextPayload {
   least?: { numbers?: number[][] | null } | null
 }
 interface ParsedRow { short: string; title: string; source: string; masks: string[] }
-interface ResultRow { short: string; title: string; slots: Array<Array<number | null>> }
-interface TheoryResult { drawNo: number | null; rows: ResultRow[]; blocks: number[][]; repeated: number[][] }
+interface ResultRow { short: string; title: string; slots: Array<Array<number | null>>; missing?: boolean }
+interface TheoryResult { drawNo: number | null; rows: ResultRow[]; blocks: number[][]; repeated: number[][]; missing: string[] }
 
 const METHODS: Record<string, { source: string; title: string }> = {
   'ФП': { source: 'final', title: 'Финальное предсказание' },
@@ -76,9 +76,14 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
       const counts = new Map<number, number>()
       const selectedByBlock: number[][] = [[], []]
       const output: ResultRow[] = []
+      const missing: string[] = []
       for (const row of rows) {
         const numbers = forecasts.get(row.source)
-        if (!numbers) throw new Error('Для «' + row.short + ' — ' + row.title + '» нет прогноза на текущий тираж. Сначала пересчитайте анализ или запустите соответствующий метод.')
+        if (!numbers) {
+          missing.push(row.short + ' — ' + row.title)
+          output.push({ short: row.short, title: row.title, slots: row.masks.map((mask) => mask.split('').map(() => null)), missing: true })
+          continue
+        }
         if (numbers.length !== 2 || !Array.isArray(numbers[0]) || !Array.isArray(numbers[1]) || numbers[0].length !== row.masks[0].length || numbers[1].length !== row.masks[1].length) {
           throw new Error('Формат прогноза «' + row.short + '» не совпадает с маской 4/4. Проверка рассчитана на игру с двумя блоками по четыре числа.')
         }
@@ -93,7 +98,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
       }
       const unique = selectedByBlock.map((block) => [...new Set(block)].sort((a, b) => a - b))
       const repeated = unique.map((block) => block.filter((number) => (counts.get(number) ?? 0) > 1))
-      setResult({ drawNo: data.draw_no ?? null, rows: output, blocks: unique, repeated })
+      setResult({ drawNo: data.draw_no ?? null, rows: output, blocks: unique, repeated, missing })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось обработать цифровую теорию.')
     } finally {
@@ -133,7 +138,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               {result.rows.map((row) => (
                 <div className="digital-theory-row" key={row.short}>
                   <b>{row.short} — {row.title}</b>
-                  <span className="muted">Прогноз после обработки:</span>
+                  <span className="muted">{row.missing ? 'Нет прогноза на текущий тираж' : 'Прогноз после обработки:'}</span>
                   <span className="digital-mask-output">
                     {row.slots.map((block, blockIndex) => (
                       <span className="digital-mask-block" key={blockIndex}>
@@ -147,6 +152,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
                 </div>
               ))}
             </div>
+            {result.missing.length > 0 && <p className="warn">Нет данных для методов: {result.missing.join(', ')}. Остальные строки обработаны.</p>}
             <h3>Объединённый результат</h3>
             <p className="muted small">Повторяющиеся числа показаны один раз и выделены обводкой.</p>
             <div className="digital-theory-total">
