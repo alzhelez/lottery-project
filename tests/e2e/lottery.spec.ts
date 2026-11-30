@@ -109,9 +109,19 @@ test('анализ: тесты случайности и сравнение ме
   await page.getByTestId('digital-theory-process').click()
   const theory = page.getByTestId('digital-theory-results')
   await expect(theory).toContainText('Финальное предсказание')
-  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(1)
+  const theoryNextResponse = await page.request.get('/api/games/4x20/next')
+  expect(theoryNextResponse.ok()).toBeTruthy()
+  const theoryNext = await theoryNextResponse.json() as { sources: Array<{ source: string; numbers: number[][] }> }
+  const picked = ['final', 'analysis_consensus'].map((source) => {
+    const forecast = theoryNext.sources.find((item) => item.source === source)
+    expect(forecast?.numbers?.[0]?.[0]).toBeDefined()
+    return forecast!.numbers[0][0]
+  })
+  const uniquePicked = [...new Set(picked)]
+  const repeatedPicked = uniquePicked.filter((number) => picked.filter((value) => value === number).length > 1)
+  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniquePicked.length)
   await expect(theory.locator('.digital-mask-empty')).toHaveCount(14)
-  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(1)
+  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedPicked.length)
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
   expect(await digitalExport.text()).toContain('за последний тираж')
