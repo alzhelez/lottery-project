@@ -110,6 +110,7 @@ test('анализ: тесты случайности и сравнение ме
   const theory = page.getByTestId('digital-theory-results')
   await expect(theory).toContainText('Финальное предсказание')
   await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(1)
+  await expect(theory.locator('.digital-mask-empty')).toHaveCount(7)
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
   expect(await digitalExport.text()).toContain('за последние 1 тиражей')
