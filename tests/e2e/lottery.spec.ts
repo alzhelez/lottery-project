@@ -105,7 +105,7 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('next-final')).toContainText('Финальное предсказание')
   // цифровая маска выбирает числа строго по позициям прогноза; выгрузка поддерживает и последние N тиражей
   await page.getByTestId('digital-theory-open').click()
-  await page.getByTestId('digital-theory-input').fill('ФП\\t1000/0000')
+  await page.getByTestId('digital-theory-input').fill('ФП\t1000/0000')
   await page.getByTestId('digital-theory-process').click()
   const theory = page.getByTestId('digital-theory-results')
   await expect(theory).toContainText('Финальное предсказание')
