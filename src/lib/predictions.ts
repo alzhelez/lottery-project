@@ -261,7 +261,7 @@ export function digitalExport(slug: string, title: string, days: number, now = D
   }
   const sortedNos = [...all].sort((a, b) => a - b)
   const nos = count > 0 ? sortedNos.slice(-count) : sortedNos
-  const period = count > 0 ? `за последние ${count} тиражей` : days > 0 ? `за ${days} дн.` : 'все тиражи архива'
+  const period = count > 0 ? (count === 1 ? 'за последний тираж' : `за последние ${count} тиражей`) : days > 0 ? `за ${days} дн.` : 'все тиражи архива'
   const lines = [
     `# ${title} — прогнозы в цифровом виде: ${period}`,
     '# Строка — метод; тиражи от самого дальнего к ближайшему через «;».',
