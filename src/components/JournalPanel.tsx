@@ -58,10 +58,7 @@ const ORDER = ['final', 'chaos', 'analysis_best', 'analysis_consensus', 'godmode
   'final_v2', 'consensus_v2', 'godmode_v2', 'least_v2']
 
 const STATUS: Record<Entry['status'], string> = {
-  pending: 'ждёт тиража',
-  checked: 'сверен',
-  late: 'после тиража',
-  invalid: 'не сверить',
+  pending: 'ждёт тиража', checked: 'сверен', late: 'после тиража', invalid: 'не сверить',
 }
 
 export function JournalPanel({ info }: { info: Info }) {
@@ -69,6 +66,8 @@ export function JournalPanel({ info }: { info: Info }) {
   const [source, setSource] = useState('all')
   const [limit, setLimit] = useState(30)
   const [exportDays, setExportDays] = useState(7)
+  const [exportDraws, setExportDraws] = useState(100)
+  const lastNo = info.last?.no ?? 0
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const toggle = (no: number) => setExpanded((prev) => {
     const next = new Set(prev)
@@ -95,7 +94,6 @@ export function JournalPanel({ info }: { info: Info }) {
     byNo.get(e.draw_no)!.push(e)
   }
   for (const g of groups) g.items.sort((a, b) => (ORDER.indexOf(a.source) + 9) % 9 - (ORDER.indexOf(b.source) + 9) % 9)
-  const lastNo = info.last?.no ?? 0
   // фильтр — по всем источникам списка, включая те, что есть только в анализе за период
   const chips = ORDER.filter((s) => data.entries.some((e) => e.source === s))
     .map((s) => [s, data.entries.find((e) => e.source === s)!.source_title])
@@ -117,6 +115,10 @@ export function JournalPanel({ info }: { info: Info }) {
         </select>
         <a className="btn" data-testid="digital-export" href={`/api/games/${info.slug}/digital?days=${exportDays}`} download>
           Выгрузить прогнозы в цифровом виде
+        </a>
+        <label className="budget digital-count-label">Количество тиражей <input type="number" min={1} max={100000} step={1} value={exportDraws} onChange={(e) => setExportDraws(Math.max(1, Math.min(100000, Number(e.target.value) || 1)))} data-testid="digital-draw-count" /></label>
+        <a className="btn btn-ghost" data-testid="digital-export-count" href={`/api/games/${info.slug}/digital?draws=${exportDraws}`} download>
+          Выгрузить за {exportDraws} {plural(exportDraws, 'тираж', 'тиража', 'тиражей')}
         </a>
         <span className="muted small">
           Текстовый файл: строка на метод (ФП, ЛМА, КМ, ПиХ, РБ, ЗС, НВ), тиражи от дальнего к ближайшему через «;»,
@@ -199,7 +201,7 @@ export function JournalPanel({ info }: { info: Info }) {
             {source === 'all' ? (
               <table className="data" data-testid="journal-entries">
                 <thead>
-                  <tr><th>Тираж</th><th>Прогнозы</th><th>Выпало</th><th className="r">Угадано по источникам</th><th className="r">Ожидалось</th><th className="r">Выигрыш, ₽</th><th>Статус</th></tr>
+                  <tr><th>Тираж</th><th>Прогнозы</th><th className="journal-actual">Выпало</th><th className="r">Угадано по источникам</th><th className="r">Ожидалось</th><th className="r">Выигрыш, ₽</th></tr>
                 </thead>
                 <tbody>
                   {groups.slice(0, limit).flatMap((g) => {
@@ -216,10 +218,11 @@ export function JournalPanel({ info }: { info: Info }) {
                           <span className="caret">{open ? '▾' : '▸'}</span> №{g.no}
                           {head.mechanism && <span className="sub">{head.mechanism === 'L' ? 'лототрон' : 'ГСЧ'}</span>}
                           {head.draw_date && <span className="sub">тираж {head.draw_date}</span>}
+                          <span className="sub">{STATUS[status]}</span>
                         </td>
                         <td>{g.items.length} {plural(g.items.length, 'источник', 'источника', 'источников')}
                           <span className="sub">{g.items.map((e) => e.source_title).join(', ')}</span></td>
-                        <td>{actual ? <BlockBalls blocks={actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
+                        <td className="journal-actual">{actual ? <BlockBalls blocks={actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
                         <td className="r num">
                           {g.items.map((e) => (
                             <span key={e.id} className="hit-chip" title={e.source_title}>{SHORT[e.source] ?? e.source_title.slice(0, 1)} {e.hits ?? '—'}</span>
@@ -227,25 +230,22 @@ export function JournalPanel({ info }: { info: Info }) {
                         </td>
                         <td className="r num">{head.expected != null ? num(head.expected, 2) : '—'}</td>
                         <td className="r num">{won != null ? nf.format(won) : '—'}</td>
-                        <td><span className={`status-tag st-${status}`}>{STATUS[status]}</span></td>
                       </tr>,
                     ]
                     if (open) {
                       for (const e of g.items) {
                         rows.push(
                           <tr key={e.id} className="sub-row" data-testid="journal-source-row">
-                            <td><span className="sub">{e.retro ? 'анализ за период' : `прогноз ${e.made_at.replace('T', ' ').slice(0, 16)}`}</span></td>
+                            <td><span className="sub">{e.retro ? 'анализ за период' : `прогноз ${e.made_at.replace('T', ' ').slice(0, 16)}`}</span>
+                              <span className="sub">{STATUS[e.status]}</span>
+                              {e.retro && <span className="sub" data-testid="journal-retro">восстановлен анализом за период</span>}
+                              {e.status === 'pending' && lastNo >= e.draw_no && <span className="sub">тиража нет в архиве</span>}</td>
                             <td>{e.source_title}{e.detail && <span className="sub">{e.detail}</span>}</td>
-                            <td><BlockBalls blocks={e.numbers} actual={e.actual} size="sm" />
+                            <td className="journal-actual"><BlockBalls blocks={e.numbers} actual={e.actual} size="sm" />
                               {e.in_place != null && <span className="sub">на своём месте: {e.in_place}</span>}</td>
                             <td className="r num">{e.hits ?? '—'}</td>
                             <td className="r num">{e.expected != null ? num(e.expected, 2) : '—'}</td>
                             <td className="r num">{e.won != null ? nf.format(e.won) : '—'}</td>
-                            <td>
-                              <span className={`status-tag st-${e.status}`}>{STATUS[e.status]}</span>
-                              {e.retro && <span className="sub" data-testid="journal-retro">восстановлен анализом за период</span>}
-                              {e.status === 'pending' && lastNo >= e.draw_no && <span className="sub">тиража нет в архиве</span>}
-                            </td>
                           </tr>,
                         )
                       }
@@ -257,22 +257,19 @@ export function JournalPanel({ info }: { info: Info }) {
             ) : (
               <table className="data" data-testid="journal-entries">
                 <thead>
-                  <tr><th>Тираж</th><th>Источник</th><th>Прогноз</th><th>Выпало</th><th className="r">Угадано</th><th className="r">Ожидалось</th><th className="r">Выигрыш, ₽</th><th>Статус</th></tr>
+                  <tr><th>Тираж</th><th>Источник</th><th>Прогноз</th><th className="journal-actual">Выпало</th><th className="r">Угадано</th><th className="r">Ожидалось</th><th className="r">Выигрыш, ₽</th></tr>
                 </thead>
                 <tbody>
                   {entries.slice(0, limit).map((e) => (
                     <tr key={e.id}>
-                      <td>№{e.draw_no}{e.mechanism && <span className="sub">{e.mechanism === 'L' ? 'лототрон' : 'ГСЧ'}</span>}<span className="sub">{e.retro ? 'анализ за период' : `прогноз ${e.made_at.replace('T', ' ').slice(0, 16)}`}</span></td>
+                      <td>№{e.draw_no}{e.mechanism && <span className="sub">{e.mechanism === 'L' ? 'лототрон' : 'ГСЧ'}</span>}<span className="sub">{e.retro ? 'анализ за период' : `прогноз ${e.made_at.replace('T', ' ').slice(0, 16)}`}</span><span className="sub">{STATUS[e.status]}</span>
+                        {e.status === 'pending' && lastNo >= e.draw_no && <span className="sub">тиража нет в архиве</span>}</td>
                       <td>{e.source_title}{e.detail && <span className="sub">{e.detail}</span>}</td>
                       <td><BlockBalls blocks={e.numbers} actual={e.actual} size="sm" /></td>
-                      <td>{e.actual ? <BlockBalls blocks={e.actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
+                      <td className="journal-actual">{e.actual ? <BlockBalls blocks={e.actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
                       <td className="r num">{e.hits ?? '—'}</td>
                       <td className="r num">{e.expected != null ? num(e.expected, 2) : '—'}</td>
                       <td className="r num">{e.won != null ? nf.format(e.won) : '—'}</td>
-                      <td>
-                        <span className={`status-tag st-${e.status}`}>{STATUS[e.status]}</span>
-                        {e.status === 'pending' && lastNo >= e.draw_no && <span className="sub">тиража нет в архиве</span>}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
