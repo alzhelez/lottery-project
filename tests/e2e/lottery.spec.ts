@@ -103,6 +103,29 @@ test('анализ: тесты случайности и сравнение ме
   // активные методы: Ф, К (Б появится после режима Бога); архивные Л, З, Х в карточке не показываются
   await expect(page.getByTestId('next-analysis_consensus')).toContainText('Консенсус методов')
   await expect(page.getByTestId('next-final')).toContainText('Финальное предсказание')
+  // цифровая маска выбирает числа строго по позициям прогноза; выгрузка поддерживает и последние N тиражей
+  await page.getByTestId('digital-theory-open').click()
+  await page.getByTestId('digital-theory-input').fill('ФП\t1000/0000\nКМ\t1000/0000')
+  await page.getByTestId('digital-theory-process').click()
+  const theory = page.getByTestId('digital-theory-results')
+  await expect(theory).toContainText('Финальное предсказание')
+  const theoryNextResponse = await page.request.get('/api/games/4x20/next')
+  expect(theoryNextResponse.ok()).toBeTruthy()
+  const theoryNext = await theoryNextResponse.json() as { sources: Array<{ source: string; numbers: number[][] }> }
+  const picked = ['final', 'analysis_consensus'].map((source) => {
+    const forecast = theoryNext.sources.find((item) => item.source === source)
+    expect(forecast?.numbers?.[0]?.[0]).toBeDefined()
+    return forecast!.numbers[0][0]
+  })
+  const uniquePicked = [...new Set(picked)]
+  const repeatedPicked = uniquePicked.filter((number) => picked.filter((value) => value === number).length > 1)
+  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniquePicked.length)
+  await expect(theory.locator('.digital-mask-empty')).toHaveCount(14)
+  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedPicked.length)
+  const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
+  expect(digitalExport.ok()).toBeTruthy()
+  expect(await digitalExport.text()).toContain('за последний тираж')
+  await page.getByRole('button', { name: 'Закрыть окно' }).click()
   for (const id of ['next-analysis_best', 'next-golden', 'next-chaos', 'next-archive']) await expect(page.getByTestId(id)).toHaveCount(0)
   // пока метод один, общих чисел не выделяем: «Ф» повторяет «К»
   await expect(page.getByTestId('next-common')).toHaveCount(0)
@@ -220,6 +243,7 @@ test('журнал прогнозов: запись до тиража и све�
   await expect(entries).toContainText('ждёт тиража')
   await expect(entries).toContainText('№13896')
   await expect(entries).toContainText('11 источников')
+  await expect(entries.locator('thead th').filter({ hasText: 'Статус' })).toHaveCount(0)
   await page.getByTestId('journal-draw').click()
   await expect(page.getByTestId('journal-source-row')).toHaveCount(11)
   await expect(entries).toContainText('Порядок из хаоса')

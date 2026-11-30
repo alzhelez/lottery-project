@@ -13,6 +13,7 @@ import { APP_VERSION } from '@/lib/version'
 import { MyTickets } from './MyTickets'
 import { CoverageCheck } from './CoverageCheck'
 import { NextDrawCard } from './NextDrawCard'
+import { DigitalTheoryCheck } from './DigitalTheoryCheck'
 import { TicketsPanel } from './TicketsPanel'
 import { useJob } from './useJob'
 import { ResetPanel } from './ResetPanel'
@@ -147,6 +148,7 @@ export function GameView({ info }: { info: Info }) {
             ))}
           </div>
 
+          {tab === 'overview' && <DigitalTheoryCheck slug={info.slug} />}
           {tab === 'overview' && <NextDrawCard slug={info.slug} stamp={analysis?.generated_at} onAnalyzed={loadAnalysis} />}
           {tab === 'overview' && <CoverageCheck slug={info.slug} />}
 
