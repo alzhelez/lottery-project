@@ -165,12 +165,7 @@ export function NextDrawCard({ slug, stamp, onAnalyzed }: { slug: string; stamp?
             </p>
           )}
         </div>
-        {at != null && !passed && (
-          <div className="countdown" data-testid="countdown" aria-live="off">
-            <span className="countdown-label">до тиража</span>
-            <span className="countdown-value">{left(at - now)}</span>
-          </div>
-        )}
+
       </div>
 
       {passed ? (
