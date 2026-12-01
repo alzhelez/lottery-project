@@ -19,12 +19,12 @@ const METHODS: Record<string, { source: string; title: string }> = {
   'ЛМА': { source: 'analysis_best', title: 'Лучший метод анализа' },
   'КМ': { source: 'analysis_consensus', title: 'Консенсус методов' },
   'ПИХ': { source: 'chaos', title: 'Порядок из хаоса' },
-  'РБ': { source: 'godmode', title: 'Режим Бога' },
+  'РБ': { source: 'godmode', title: 'Переобучаемый режим' },
   'ЗС': { source: 'golden', title: 'Золотая середина' },
   'НВ': { source: 'least', title: 'Наименее вероятные' },
   'ФП2': { source: 'final_v2', title: 'Финальное предсказание v2' },
   'КМ2': { source: 'consensus_v2', title: 'Консенсус v2' },
-  'РБ2': { source: 'godmode_v2', title: 'Режим Бога v2' },
+  'РБ2': { source: 'godmode_v2', title: 'Переобучаемый режим v2' },
   'НВ2': { source: 'least_v2', title: 'Наименее вероятные v2' },
 }
 
@@ -91,13 +91,13 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           if (bit !== '1') return null
           const number = numbers[blockIndex][i]
           selectedByBlock[blockIndex].push(number)
-          counts.set(number, (counts.get(number) ?? 0) + 1)
+          const counts = countsByBlock[blockIndex]\n          counts.set(number, (counts.get(number) ?? 0) + 1)
           return number
         }))
         output.push({ short: row.short, title: row.title, slots })
       }
       const unique = selectedByBlock.map((block) => [...new Set(block)].sort((a, b) => a - b))
-      const repeated = unique.map((block) => block.filter((number) => (counts.get(number) ?? 0) > 1))
+      const repeated = unique.map((block, index) => block.filter((number) => (countsByBlock[index].get(number) ?? 0) > 1))
       setResult({ drawNo: data.draw_no ?? null, rows: output, blocks: unique, repeated, missing })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось обработать цифровую теорию.')
@@ -112,7 +112,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
         <button className="btn btn-ghost" onClick={() => { setError(''); setResult(null); dialog.current?.showModal() }}
           data-testid="digital-theory-open">Проверка цифровой теории</button>
       </div>
-      <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog">
+      <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog"\n        onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
         <div className="modal-head">
           <h2>Проверка цифровой теории</h2>
           <button className="icon-btn" type="button" aria-label="Закрыть окно"
