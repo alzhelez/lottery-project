@@ -23,10 +23,16 @@ class Features:
         self.x = x.astype(np.float32, copy=False)
         self.T, self.N = x.shape
         self.k = k
-        # доля чисел, входящих в блок в среднем по тиражу (для бинго размер меняется)
-        total = float(self.x.sum())
-        self.p = total / (self.T * self.N) if total > 0 else k / self.N
-        self.kbar = self.p * self.N
+        # Базовая частота не должна оцениваться по всему архиву: в бинго размер тиража меняется,
+        # и глобальное среднее подглядывало бы в будущие тиражи. p_t[t] использует только строки < t.
+        self.p = float(k) / max(self.N, 1)  # априорная частота из формата блока
+        self.kbar = float(k)
+        drawn = self.x.sum(axis=1, dtype=np.float64)
+        cumulative = np.concatenate(([0.0], np.cumsum(drawn)))
+        self.p_t = np.empty((self.T + 1, 1), dtype=np.float32)
+        self.p_t[0, 0] = self.p
+        if self.T:
+            self.p_t[1:, 0] = (cumulative[1:] / np.arange(1, self.T + 1) / max(self.N, 1)).astype(np.float32)
         self._cache: dict = {}
         self.cum = np.vstack([np.zeros((1, self.N), np.float32), np.cumsum(self.x, axis=0, dtype=np.float32)])
         self.t_index = np.arange(self.T + 1, dtype=np.float32)[:, None]
@@ -74,7 +80,7 @@ class Features:
         """Частота относительно ожидаемой: 0 — как при честной лотерее, +1 — вдвое чаще."""
         def calc():
             n_eff = self.t_index if w is None else np.minimum(self.t_index, w)
-            return np.where(n_eff > 0, self.window(w) / np.maximum(n_eff, 1) / self.p - 1.0, 0.0).astype(np.float32)
+            return np.where(n_eff > 0, self.window(w) / np.maximum(n_eff, 1) / np.maximum(self.p_t, 1e-12) - 1.0, 0.0).astype(np.float32)
         return self.memo(("rate", w), calc)
 
     def ewma(self, half_life: float) -> np.ndarray:
@@ -84,7 +90,7 @@ class Features:
             s = np.vstack([np.zeros((1, self.N), np.float32), y])
             norm = lfilter([1.0], [1.0, -lam], np.ones(self.T)).astype(np.float32)
             norm = np.concatenate([[1.0], norm])[:, None]
-            return (s / norm / self.p - 1.0).astype(np.float32)
+            return (s / norm / np.maximum(self.p_t, 1e-12) - 1.0).astype(np.float32)
         return self.memo(("ewma", half_life), calc)
 
     def sampled(self, kind: str, param, seed: int) -> np.ndarray:
@@ -116,8 +122,8 @@ class Features:
             else:
                 lam = 0.5 ** (1.0 / param)
                 n = np.minimum(self.t_index, (1 + lam) / (1 - lam))
-                rate = np.clip((self.ewma(param) + 1.0) * self.p, 0.0, 1.0)
-            p = self.p
+                rate = np.clip((self.ewma(param) + 1.0) * self.p_t, 0.0, 1.0)
+            p = self.p_t
             sigma2 = p * (1 - p) / np.maximum(n, 1.0)                      # (T+1)×1
             spread = rate.var(axis=1, keepdims=True)
             tau2 = np.maximum(spread - sigma2 * self.chi_q, 0.0)
@@ -144,14 +150,16 @@ class Features:
         (дисперсия ≈ (1−p)/(k·t·p²)), без сжатия цепь неделями выбирает одни и те же числа."""
         def calc():
             t_eff = self.t_index if decay >= 1.0 else np.minimum(self.t_index, 1.0 / (1.0 - decay))
-            sigma2 = (1 - self.p) / (max(self.kbar, 1.0) * np.maximum(t_eff - 1.0, 1.0) * self.p ** 2)
+            kbar_t = self.p_t * self.N
+            sigma2 = (1 - self.p_t) / (np.maximum(kbar_t, 1.0) * np.maximum(t_eff - 1.0, 1.0) * np.maximum(self.p_t, 1e-12) ** 2)
             return self.eb_sample(self.markov(decay) - 1.0, sigma2, seed)
         return self.memo(("markov_s", decay, seed), calc)
 
     def pairs_sampled(self, seed: int) -> np.ndarray:
         def calc():
-            pp = max(self.kbar - 1, 1e-9) / max(self.N - 1, 1)
-            sigma2 = (1 - pp) / (max(self.kbar, 1.0) * np.maximum(self.t_index - 1.0, 1.0) * self.p * pp)
+            kbar_t = self.p_t * self.N
+            pp = np.maximum((kbar_t - 1.0) / max(self.N - 1, 1), 1e-9)
+            sigma2 = (1 - pp) / (np.maximum(kbar_t, 1.0) * np.maximum(self.t_index - 1.0, 1.0) * np.maximum(self.p_t, 1e-12) * pp)
             return self.eb_sample(self.pairs() - 1.0, sigma2, seed)
         return self.memo(("pairs_s", seed), calc)
 
@@ -187,9 +195,10 @@ class Features:
                         occ *= decay
                     c += np.outer(prev, cur)
                     occ += prev
-                probs = (c + prior * self.p) / (occ[:, None] + prior)
+                p_t = max(float(self.p_t[t, 0]), 1e-12)
+                probs = (c + prior * p_t) / (occ[:, None] + prior)
                 last = x[t - 1]
-                s[t] = (last @ probs) / max(last.sum(), 1.0) / self.p
+                s[t] = (last @ probs) / max(last.sum(), 1.0) / p_t
             return s
         return self.memo(("markov", decay, prior), calc)
 
@@ -201,14 +210,14 @@ class Features:
             occ = np.zeros(n, np.float64)
             s = np.zeros((self.T + 1, n), np.float32)
             x = self.x.astype(np.float64)
-            p_pair = max(self.kbar - 1, 0.0) / max(n - 1, 1)
             for t in range(1, self.T + 1):
                 cur = x[t - 1]
                 # связи берутся по тиражам 0..t−2, затем в счётчики добавляется тираж t−1
                 if t >= 2:
+                    p_pair = max((float(self.p_t[t, 0]) * n - 1.0) / max(n - 1, 1), 1e-9)
                     probs = (a + prior * p_pair) / (occ[:, None] + prior)
                     np.fill_diagonal(probs, 0.0)
-                    s[t] = (cur @ probs) / max(cur.sum(), 1.0) / max(p_pair, 1e-9)
+                    s[t] = (cur @ probs) / max(cur.sum(), 1.0) / p_pair
                 a += np.outer(cur, cur)
                 occ += cur
             return s
@@ -225,9 +234,9 @@ class Features:
         весом на «частоту за всю историю» неделями выбирает одни и те же числа."""
         def calc():
             names = ["rate10", "rate50", "rate200", "rate_all", "ewma20", "gap", "last", "markov", "pairs"]
-            gap = np.log1p(self.gap() * self.p)
+            gap = np.log1p(self.gap() * self.p_t)
             if sampled:
-                rel = lambda kind, w, s: self.sampled(kind, w, s) / self.p - 1.0  # noqa: E731
+                rel = lambda kind, w, s: self.sampled(kind, w, s) / np.maximum(self.p_t, 1e-12) - 1.0  # noqa: E731
                 rates = [rel("window", 10, 9101), rel("window", 50, 9102), rel("window", 200, 9103),
                          rel("window", None, 9104), rel("ewma", 20, 9105)]
             else:
