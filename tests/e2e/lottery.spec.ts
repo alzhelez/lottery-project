@@ -288,13 +288,13 @@ test('журнал прогнозов: запись до тиража и све�
   await page.getByTestId('journal-draw').click()
   await expect(page.getByTestId('journal-source-row').filter({ hasText: 'сверен' })).toHaveCount(11)
   const summary = page.getByTestId('journal-summary')
-  // строка метода первой версии: «Режим Бога», но не «Режим Бога v2»
+  // строка метода первой версии: «Режим Бога», но не «Переобучаемый режим v2»
   const v1row = (title: string) => summary.locator('tr').filter({ hasText: new RegExp(`^${title}(?! v2)`) })
   await expect(v1row('Наименее вероятные')).toContainText('цель — выпасть реже случайного')
   for (const title of ['Лучший метод анализа', 'Консенсус методов', 'Переобучаемый режим', 'Порядок из хаоса', 'Золотая середина', 'Финальное предсказание', 'Наименее вероятные']) {
     await expect(v1row(title).locator('td').nth(1)).toHaveText('1')
   }
-  for (const title of ['Консенсус v2', 'Режим Бога v2', 'Финальное предсказание v2', 'Наименее вероятные v2']) {
+  for (const title of ['Консенсус v2', 'Переобучаемый режим v2', 'Финальное предсказание v2', 'Наименее вероятные v2']) {
     await expect(summary.locator('tr', { hasText: title }).locator('td').nth(1)).toHaveText('1')
   }
   await page.screenshot({ path: 'tests/e2e/.data/journal.png', fullPage: true })
