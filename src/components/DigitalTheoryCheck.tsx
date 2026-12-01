@@ -109,8 +109,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
 
   return (
     <>
-      <>
-        <button className="btn" onClick={() => { setError(''); setResult(null); dialog.current?.showModal() }}
+      <button className="btn" onClick={() => { setError(''); setResult(null); dialog.current?.showModal() }}
           data-testid="digital-theory-open">Проверка цифровой теории</button>
       <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog"
         onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect();
@@ -164,7 +163,6 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           </section>
         )}
       </dialog>
-      </>
     </>
   )
 }
