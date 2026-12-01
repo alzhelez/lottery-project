@@ -332,7 +332,7 @@ def gbm_scores(f: Features, retrain_every: int = 500, max_rows: int = 150_000, s
     rng = np.random.default_rng(seed)
     s = np.zeros((f.T + 1, f.N), np.float32)
     s[:] = f.p
-    start = max(200, retrain_every)
+    start = 200
     model = None
     for t in range(start, f.T + 1):
         if model is None or (t - start) % retrain_every == 0:
