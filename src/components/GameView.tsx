@@ -178,7 +178,7 @@ export function GameView({ info }: { info: Info }) {
           {tab === 'overview' && <CoverageCheck slug={info.slug} />}
           {tab === 'overview' && (
             <div className="run-bar" data-testid="full-retraining-control">
-              <button className="btn" onClick={() => retrainJob.start()} disabled={retrainJob.running || info.draws <= 200}
+              <button className="btn" onClick={() => retrainJob.start()} disabled={retrainJob.running || info.draws < 260}
                 data-testid="run-full-retraining">
                 {retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}
               </button>
@@ -186,7 +186,7 @@ export function GameView({ info }: { info: Info }) {
                 {retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}:
                 {' '}{retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}
               </span>}
-              {info.draws <= 200 && <span className="muted small">Нужно больше 200 тиражей.</span>}
+              {info.draws < 260 && <span className="muted small">Нужно не менее 260 тиражей: 200 для обучения и 60 для проверки.</span>}
               {retrainJob.error && <span className="error">{retrainJob.error}</span>}
               {retrainJob.job?.status === 'error' && <span className="error">{retrainJob.job.error}</span>}
             </div>
