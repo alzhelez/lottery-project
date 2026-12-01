@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .evaluate import baseline, evaluate_game, metrics
+from .least import lower_metrics
 from .models import hits
 from .stats import holm
 
@@ -14,7 +15,8 @@ TIMELINE_ROWS = 100
 EXTRA_TITLES = {
     "analysis_best": "Переобучаемый режим: лидер по истории",
     "analysis_consensus": "Консенсус методов",
-    "least": "Наименее вероятные",
+    "least": "Наименее вероятные: пошаговый выбор",
+    "least_consensus": "Консенсус наименее вероятных",
     "golden": "Золотая середина",
     "final_v2": "Финальное предсказание v2",
     "consensus_v2": "Консенсус v2",
@@ -38,11 +40,15 @@ def _numbers(data, picks, t: int) -> list[list[int]]:
     ]
 
 
+def _lower(key: str) -> bool:
+    return key == "least" or key == "least_v2" or key.startswith("least_")
+
+
 def run_full_retraining(data, progress=None) -> dict:
     """Первые 200 тиражей — обучающий префикс; каждый последующий проверяется по истории.
 
     Переиспользуется полный конвейер evaluate_game: индивидуальные модели, динамический выбор
-    лидера, консенсус, анти-методы, «Золотая середина» и v2. Все picks для OOS-отрезка
+    лидера, консенсус, все анти-методы, «Золотая середина» и v2. Все picks для OOS-отрезка
     причинные; подробный журнал для UI ограничен последними 100 строками.
     """
     if data.T <= WARMUP_DRAWS:
@@ -56,14 +62,19 @@ def run_full_retraining(data, progress=None) -> dict:
     saved = analysis.get("_picks") or {}
     all_picks = saved.get("models") or {}
     full_picks = saved.get("full") or {}
+    least_picks = saved.get("least_models") or {}
     method_picks: dict[str, list[np.ndarray]] = {
         key: picks for key, picks in all_picks.items() if key != "consensus"
     }
     for key, picks in full_picks.items():
         if picks is not None:
             method_picks[key] = picks
+    for key, picks in least_picks.items():
+        if key != "random":
+            method_picks[key] = picks
 
     model_info = {row["key"]: row for row in analysis.get("models", [])}
+    least_info = {row["key"]: row for row in (analysis.get("least") or {}).get("methods", [])}
     mean0, var0 = baseline(data)
     start = WARMUP_DRAWS
     method_rows = []
@@ -72,15 +83,24 @@ def run_full_retraining(data, progress=None) -> dict:
 
     for key, picks in method_picks.items():
         model = model_info.get(key, {})
+        anti = least_info.get(key, {})
+        lower = _lower(key)
         h = _hit_vector(data, picks)
         hits_by_key[key] = h
+        measure = lower_metrics(h[start:], mean0[start:], var0[start:]) if lower else metrics(
+            h[start:], mean0[start:], var0[start:])
+        title = EXTRA_TITLES.get(key, anti.get("title", model.get("title", key)))
         row = {
             "key": key,
-            "title": EXTRA_TITLES.get(key, model.get("title", key)),
-            "family": model.get("family", "ensemble"),
-            "control": bool(model.get("control", False)),
-            **metrics(h[start:], mean0[start:], var0[start:]),
+            "title": title,
+            "family": model.get("family", "anti" if lower else "ensemble"),
+            "control": bool(anti.get("control", model.get("control", False))),
+            "direction": "lower" if lower else "higher",
+            **measure,
         }
+        if lower:
+            row["excess_pct"] = measure.get("deficit_pct", -measure.get("excess_pct", 0.0))
+            row["p_better"] = measure.get("p_lower", 1.0)
         method_rows.append(row)
         if not row["control"]:
             candidate_keys.append(key)
@@ -88,9 +108,9 @@ def run_full_retraining(data, progress=None) -> dict:
     adjusted = holm([next(r["p_better"] for r in method_rows if r["key"] == k) for k in candidate_keys])
     for key, p_adj in zip(candidate_keys, adjusted):
         next(r for r in method_rows if r["key"] == key)["p_adjusted"] = float(p_adj)
-    method_rows.sort(key=lambda r: r["mean_hits"], reverse=True)
+    method_rows.sort(key=lambda r: r["excess_pct"], reverse=True)
     best_candidates = [r for r in method_rows if not r["control"]] or method_rows
-    best = max(best_candidates, key=lambda r: r["mean_hits"]) if best_candidates else None
+    best = max(best_candidates, key=lambda r: r["excess_pct"]) if best_candidates else None
 
     timeline = []
     for t in range(max(start, data.T - TIMELINE_ROWS), data.T):
@@ -99,7 +119,8 @@ def run_full_retraining(data, progress=None) -> dict:
             for x, spec in zip(data.matrices, data.fmt.blocks)
         ]
         method_details = [
-            {"key": key, "title": EXTRA_TITLES.get(key, model_info.get(key, {}).get("title", key)),
+            {"key": key, "title": EXTRA_TITLES.get(
+                key, least_info.get(key, {}).get("title", model_info.get(key, {}).get("title", key))),
              "numbers": _numbers(data, picks, t), "hits": int(hits_by_key[key][t])}
             for key, picks in method_picks.items()
         ]
@@ -111,7 +132,8 @@ def run_full_retraining(data, progress=None) -> dict:
         })
 
     next_rows = [
-        {"key": key, "title": EXTRA_TITLES.get(key, model_info.get(key, {}).get("title", key)),
+        {"key": key, "title": EXTRA_TITLES.get(
+            key, least_info.get(key, {}).get("title", model_info.get(key, {}).get("title", key))),
          "numbers": _numbers(data, picks, data.T)}
         for key, picks in method_picks.items()
     ]
