@@ -3,7 +3,7 @@ import { nf, num, pct, pval } from './format'
 
 interface MethodRow {
   key: string; title: string; family: string; control: boolean; n: number
-  mean_hits: number; baseline: number; excess_pct: number; p_better: number; p_adjusted?: number
+  mean_hits: number; baseline: number; excess_pct: number; p_better: number; p_adjusted?: number; direction?: 'lower' | 'higher'
 }
 interface TimelineRow {
   no: number; date: string; actual: number[][]
@@ -45,14 +45,14 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
       <h3>Сравнение методов на полном проверочном отрезке</h3>
       <div className="table-wrap">
         <table className="data" data-testid="retrained-methods">
-          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">Угадано</th><th className="r">К случайному</th><th className="r">p</th><th className="r">p с поправкой</th></tr></thead>
+          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">Угадано</th><th className="r">Отрыв от случайного</th><th className="r">p</th><th className="r">p с поправкой</th></tr></thead>
           <tbody>
             {methods.map((m) => (
               <tr key={m.key} className={m.key === result.best ? 'best' : m.control ? 'control' : ''}>
                 <td>{m.title}{m.key === result.best && <span className="sub"> лучший по среднему результату</span>}</td>
                 <td className="r num">{nf.format(m.n)}</td>
                 <td className="r num">{num(m.mean_hits, 3)}</td>
-                <td className="r num">{pct(m.excess_pct)}</td>
+                <td className="r num"><span className="sub">{m.direction === 'lower' ? 'реже' : 'чаще'}</span> {pct(m.excess_pct)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_better)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_adjusted ?? m.p_better)}</td>
               </tr>
@@ -61,9 +61,10 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
         </table>
       </div>
       <p className="muted small">
-        p — приближённая односторонняя оценка против случайного выбора; поправка Холма учитывает число проверенных методов.
+        Для анти-методов положительный отрыв означает меньше попаданий, для остальных — больше. p — приближённая односторонняя оценка против случайного выбора; поправка Холма учитывает число проверенных методов.
         Даже значимый результат на истории не гарантирует преимущество на будущих тиражах.
       </p>
+      {result.analysis_conclusion && <p className="muted small">{result.analysis_conclusion}</p>}
       <h3>Прогнозы на следующий тираж</h3>
       <div className="next-sources">
         {(result.next ?? []).map((m) => (
