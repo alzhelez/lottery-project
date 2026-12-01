@@ -120,7 +120,7 @@ def _batched_classifier(f: Features, make, key: str, max_rows: int = 120_000, fi
         _, feats = f.feature_stack(sampled=True)
         n_feat = feats.shape[2]
         s = np.full((f.T + 1, f.N), f.p, np.float32)
-        start = min(max(300, f.T // 10), f.T)
+        start = min(max(200, f.T // 10), f.T)
         every = max(min_every, (f.T + 1 - start) // fits + 1)
         rng = np.random.default_rng(_seed(key))
         for t0 in range(start, f.T + 1, every):
