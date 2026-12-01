@@ -228,7 +228,7 @@ tbody tr:hover td { background: color-mix(in srgb, var(--card-2) 60%, transparen
 .hidden-tabs { position: relative; flex: 0 0 auto; }
 .hidden-tabs > summary { list-style: none; }
 .hidden-tabs > summary::-webkit-details-marker { display: none; }
-.hidden-tab-menu { position: absolute; z-index: 30; top: calc(100% + .25rem); right: 0; min-width: 220px; display: flex; flex-direction: column; padding: .35rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.hidden-tab-menu { position: absolute; z-index: 30; top: calc(100% + .25rem); right: 0; min-width: 220px; display: flex; flex-direction: column; padding: .35rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: var(--shadow); }
 .hidden-tab-menu .tab { text-align: left; border: 0; border-radius: .35rem; }
 .hidden-tab-menu .tab.on { background: var(--soft); }
 
