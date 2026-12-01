@@ -183,7 +183,8 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('tab-retrained')).toBeVisible({ timeout: 240_000 })
   await page.getByTestId('tab-retrained').click()
   await expect(page.getByTestId('retrained-panel')).toBeVisible()
-  await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей', { timeout: 240_000 })
+  await expect(page.getByTestId('retrained-methods')).toBeVisible({ timeout: 240_000 })
+  await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
   await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логистическая регрессия')
 })
 
