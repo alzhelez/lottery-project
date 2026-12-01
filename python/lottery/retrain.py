@@ -135,7 +135,7 @@ def run_full_retraining(data, progress=None) -> dict:
     if final_v2_sources:
         method_picks["final_v2"] = _trust_ensemble(data, final_v2_sources, "final_v2")
     for key, picks in full_picks.items():
-        if picks is not None:
+        if picks is not None and key != "leaders_3":
             method_picks[key] = picks
     for key, picks in least_picks.items():
         if key != "random":
