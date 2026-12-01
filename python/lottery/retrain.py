@@ -119,8 +119,10 @@ def run_full_retraining(data, progress=None) -> dict:
         method_picks["godmode"] = godmode_picks
     # «Финал» и «Финал v2» строятся по причинным весам доверия: результат тиража
     # добавляется в веса только после того, как прогноз на этот тираж уже сформирован.
-    final_sources = {key: full_picks[key] for key in ("analysis_consensus", "godmode", "least")
+    final_sources = {key: full_picks[key] for key in ("analysis_consensus", "least")
                      if full_picks.get(key) is not None}
+    if godmode_picks is not None:
+        final_sources["godmode"] = godmode_picks
     if final_sources:
         method_picks["final"] = _trust_ensemble(data, final_sources, "final")
     final_v2_sources = {key: full_picks[key] for key in ("consensus_v2", "godmode_v2", "least_v2")
