@@ -209,6 +209,12 @@ tbody tr:hover td { background: color-mix(in srgb, var(--card-2) 60%, transparen
 .game-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 1rem; }
 .ext::after { content: ' ↗'; }
 .next-draw { text-align: right; }
+.next-draw-row { display: flex; align-items: center; justify-content: flex-end; gap: 1rem; }
+.head-countdown { min-width: 9.5rem; }
+.head-countdown .countdown-value { font-size: clamp(1.05rem, 2vw, 1.45rem); }
+.overview-actions { align-items: center; }
+.overview-actions > button, .overview-actions > .digital-theory-action { flex: 0 0 auto; }
+.overview-actions .countdown { text-align: left; }
 .next-label { display: block; color: var(--muted); font-size: .9rem; }
 .next-no { font-family: var(--display); font-size: clamp(2rem, 5vw, 3.4rem); font-weight: 600; letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums; color: var(--accent); text-shadow: 0 0 28px rgba(242, 179, 61, .25); }

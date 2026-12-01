@@ -30,15 +30,6 @@ interface NextData {
 const SHORT: Record<string, string> = { analysis_best: 'Л', analysis_consensus: 'К', chaos: 'Х', godmode: 'Б', experiment: 'Э', golden: 'З', final: 'Ф',
   final_v2: 'Ф2', consensus_v2: 'К2', godmode_v2: 'Б2', least_v2: 'Н2' }
 
-function left(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const d = Math.floor(s / 86400)
-  const h = Math.floor((s % 86400) / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  const two = (v: number) => String(v).padStart(2, '0')
-  return d ? `${d} д ${two(h)}:${two(m)}:${two(sec)}` : `${two(h)}:${two(m)}:${two(sec)}`
-}
 
 /** Честная рамка: насколько результат метода отличим от случайности и сколько прогнозов для этого нужно. */
 export function HonestFrame({ r, fewer }: { r: { checked?: number; n?: number; mde_pct?: number | null; need?: number | null; proven?: boolean }; fewer?: boolean }) {
@@ -165,12 +156,7 @@ export function NextDrawCard({ slug, stamp, onAnalyzed }: { slug: string; stamp?
             </p>
           )}
         </div>
-        {at != null && !passed && (
-          <div className="countdown" data-testid="countdown" aria-live="off">
-            <span className="countdown-label">до тиража</span>
-            <span className="countdown-value">{left(at - now)}</span>
-          </div>
-        )}
+
       </div>
 
       {passed ? (

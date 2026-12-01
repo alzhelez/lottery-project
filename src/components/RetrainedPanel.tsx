@@ -4,6 +4,7 @@ import { nf, num, pct, pval } from './format'
 interface MethodRow {
   key: string; title: string; family: string; control: boolean; n: number
   mean_hits: number; baseline: number; excess_pct: number; p_better: number; p_adjusted?: number; direction?: 'lower' | 'higher'
+  before?: { n: number; mean_hits?: number; excess_pct?: number } | null
 }
 interface TimelineRow {
   no: number; date: string; actual: number[][]
@@ -22,6 +23,7 @@ export interface RetrainedResult {
   timeline?: TimelineRow[]
   timeline_note?: string
   analysis_conclusion?: string
+  comparison?: { protocol: string; before_methods: number; after_methods: number }
 }
 
 export function RetrainedPanel({ result }: { result: RetrainedResult }) {
@@ -43,16 +45,21 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
         Случайный выбор в среднем угадывает {num(result.evaluation.baseline_mean, 3)} числа за тираж.
         Это контрольная математическая база, а не прогноз.
       </div>
-      <h3>Сравнение методов на полном проверочном отрезке</h3>
+      <h3>Сравнение методов до и после переобучения</h3>
+      <p className="muted small">До — базовый набор стандартных методов; после — расширенный набор со всеми экспертными и архивными моделями. Обе версии проверены на одном отрезке после первых 200 тиражей. Для новых методов, которых не было в базовом наборе, в колонке «До» стоит прочерк.</p>
+      {result.comparison?.protocol && <p className="muted small">{result.comparison.protocol}</p>}
       <div className="table-wrap">
         <table className="data" data-testid="retrained-methods">
-          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">Угадано</th><th className="r">Отрыв от случайного</th><th className="r">p</th><th className="r">p с поправкой</th></tr></thead>
+          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">Угадано до</th><th className="r">Угадано после</th><th className="r">Изменение</th><th className="r">Отрыв до</th><th className="r">Отрыв после</th><th className="r">p после</th><th className="r">p с поправкой</th></tr></thead>
           <tbody>
             {methods.map((m) => (
               <tr key={m.key} className={m.key === result.best ? 'best' : m.control ? 'control' : ''}>
                 <td>{m.title}{m.key === result.best && <span className="sub"> лучший отрыв от случайного</span>}</td>
                 <td className="r num">{nf.format(m.n)}</td>
+                <td className="r num">{m.before?.mean_hits == null ? '—' : num(m.before.mean_hits, 3)}</td>
                 <td className="r num">{num(m.mean_hits, 3)}</td>
+                <td className="r num">{m.before?.mean_hits == null ? '—' : (m.mean_hits - m.before.mean_hits >= 0 ? '+' : '') + num(m.mean_hits - m.before.mean_hits, 3)}</td>
+                <td className="r num">{m.before?.excess_pct == null ? '—' : pct(m.before.excess_pct)}</td>
                 <td className="r num"><span className="sub">{m.direction === 'lower' ? 'реже' : 'чаще'}</span> {pct(m.excess_pct)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_better)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_adjusted ?? m.p_better)}</td>

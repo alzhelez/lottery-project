@@ -93,6 +93,16 @@ test('боковая панель: разделы, поиск игр, состо
 
 test('анализ: тесты случайности и сравнение методов', async ({ page }) => {
   test.setTimeout(300_000)
+  // Для проверки таймера сохраняем весь ответ API (номер, активность, прогнозы и т. д.),
+  // меняя только дату на будущую: иначе тест сам подменяет ответ неполным объектом.
+  await page.route('**/api/games/4x20/next', async route => {
+    const response = await route.fetch()
+    const payload = await response.json() as Record<string, unknown>
+    await route.fulfill({
+      response,
+      json: { ...payload, date: new Date(Date.now() + 60 * 60_000).toISOString() },
+    })
+  })
   await page.goto('/games/4x20')
   await page.getByTestId('run-analysis').click()
   await expect(page.getByTestId('overview')).toBeVisible({ timeout: 120_000 })
@@ -101,6 +111,7 @@ test('анализ: тесты случайности и сравнение ме
   const next = page.getByTestId('next-card')
   await expect(next).toContainText('Ближайший тираж №13896')
   await expect(page.getByTestId('countdown')).toContainText(':')
+  await expect(next.getByTestId('countdown')).toHaveCount(0)
   // активные методы: Ф, К (Б появится после режима Бога); архивные Л, З, Х в карточке не показываются
   await expect(page.getByTestId('next-analysis_consensus')).toContainText('Консенсус методов')
   await expect(page.getByTestId('next-final')).toContainText('Финальное предсказание')
@@ -187,7 +198,10 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('retrained-panel')).toBeVisible()
   await expect(page.getByTestId('retrained-methods')).toBeVisible({ timeout: 240_000 })
   await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
-  await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логистическая регрессия')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логрегрессия')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Угадано до')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Угадано после')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Порядок из хаоса')
 })
 
 test('правила игры со stoloto.ru и ожидаемый возврат ближайшего тиража', async ({ page }) => {
