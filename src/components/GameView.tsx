@@ -45,6 +45,16 @@ const TABS = [
   { id: 'retrained', label: 'Переобучённый' },
 ] as const
 
+function countdown(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  const two = (v: number) => String(v).padStart(2, '0')
+  return days ? `${days} д ${two(hours)}:${two(minutes)}:${two(seconds)}` : `${two(hours)}:${two(minutes)}:${two(seconds)}`
+}
+
 const EXPORTS = [
   { format: 'xlsx', what: 'all', label: 'Всё в Excel (.xlsx)' },
   { format: 'csv', what: 'draws', label: 'Тиражи (.csv)' },
@@ -58,6 +68,8 @@ export function GameView({ info }: { info: Info }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [retrained, setRetrained] = useState<RetrainedResult | null>(null)
+  const [nextDrawDate, setNextDrawDate] = useState<string | null>(null)
+  const [clock, setClock] = useState(() => Date.now())
 
   const loadAnalysis = useCallback(async () => {
     const r = await fetch(`/api/games/${info.slug}/results?kind=analysis`, { cache: 'no-store' })
@@ -65,6 +77,19 @@ export function GameView({ info }: { info: Info }) {
     setLoaded(true)
   }, [info.slug])
   useEffect(() => { loadAnalysis() }, [loadAnalysis])
+  useEffect(() => {
+    let alive = true
+    const loadNextDate = async () => {
+      try {
+        const response = await fetch(`/api/games/${info.slug}/next`, { cache: 'no-store' })
+        if (response.ok) { const data = await response.json(); if (alive) setNextDrawDate(data.date ?? null) }
+      } catch { /* сервер перезапускается */ }
+    }
+    void loadNextDate()
+    const refresh = window.setInterval(loadNextDate, 60_000)
+    const tick = window.setInterval(() => setClock(Date.now()), 1000)
+    return () => { alive = false; window.clearInterval(refresh); window.clearInterval(tick) }
+  }, [info.slug])
   const job = useJob('analyze', info.slug, loadAnalysis)
   const loadRetrained = useCallback(async () => {
     try {
@@ -98,7 +123,7 @@ export function GameView({ info }: { info: Info }) {
           {info.nextNo != null && (info.activity.active ? (
             <div className="next-draw" data-testid="next-draw">
               <span className="next-label">Прогноз на тираж</span>
-              <span className="next-no">№{info.nextNo}</span>
+              <div className="next-draw-row"><span className="next-no">№{info.nextNo}</span>{nextDrawDate && (() => { const target = new Date(nextDrawDate).getTime() - 5 * 60_000; return target > clock ? <div className="countdown head-countdown" data-testid="countdown" aria-live="off"><span className="countdown-label">до тиража</span><span className="countdown-value">{countdown(target - clock)}</span></div> : null })()}</div>
             </div>
           ) : (
             <div className="next-draw inactive" data-testid="next-draw">
@@ -173,45 +198,31 @@ export function GameView({ info }: { info: Info }) {
             </details>
           </div>
 
-          {tab === 'overview' && <DigitalTheoryCheck slug={info.slug} />}
           {tab === 'overview' && <NextDrawCard slug={info.slug} stamp={analysis?.generated_at} onAnalyzed={loadAnalysis} />}
           {tab === 'overview' && <CoverageCheck slug={info.slug} />}
           {tab === 'overview' && (
-            <div className="run-bar" data-testid="full-retraining-control">
-              <button className="btn" onClick={() => { setRetrained(null); setTab('retrained'); void retrainJob.start() }} disabled={retrainJob.running || info.draws < 260}
-                data-testid="run-full-retraining">
-                {retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}
-              </button>
-              {retrainJob.running && <span className="muted">
-                {retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}:
-                {' '}{retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}
-              </span>}
-              {info.draws < 260 && <span className="muted small">Нужно не менее 260 тиражей: 200 для обучения и 60 для проверки.</span>}
+            <div className="run-bar overview-actions" data-testid="overview-actions">
+              <DigitalTheoryCheck slug={info.slug} />
+              <button className="btn" onClick={() => { setRetrained(null); setTab('retrained'); void retrainJob.start() }} disabled={retrainJob.running || info.draws < 260} data-testid="run-full-retraining">{retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}</button>
+              <button className="btn" onClick={() => job.start()} disabled={job.running} data-testid="run-analysis">{job.running ? 'Идёт анализ…' : analysis ? 'Пересчитать анализ' : 'Запустить анализ'}</button>
+              {retrainJob.running && <span className="muted small">{retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}: {retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}</span>}
+              {info.draws < 260 && <span className="muted small">Нужно не менее 260 тиражей.</span>}
               {retrainJob.error && <span className="error">{retrainJob.error}</span>}
               {retrainJob.job?.status === 'error' && <span className="error">{retrainJob.job.error}</span>}
+              {job.running && <span className="muted small">{job.job?.progress?.model ? `Проверяю: ${job.job.progress.model} (${job.job.progress.done} из ${job.job.progress.total})` : 'Тесты случайности…'}</span>}
+              {!job.running && analysis && <span className="muted small">Рассчитано {analysis.generated_at.replace('T', ' ')} по тиражам до №{analysis.last_draw_no}.</span>}
+              {stale && !job.running && <span className="warn">Появились новые тиражи — пересчитайте анализ.</span>}
+              {oldVersion && !job.running && <span className="warn" data-testid="analysis-old-version">Анализ посчитан прошлой версией программы ({oldVersion}) — нажмите «Пересчитать анализ».</span>}
+              {job.job?.status === 'error' && <span className="error">Ошибка: {job.job.error}</span>}
+              {job.error && <span className="error">{job.error}</span>}
             </div>
           )}
 
-          {(tab === 'overview' || tab === 'methods' || tab === 'chaos') && (
+          {(tab === 'methods' || tab === 'chaos') && (
             <div className="run-bar">
-              <button className="btn" onClick={() => job.start()} disabled={job.running} data-testid="run-analysis">
-                {job.running ? 'Идёт анализ…' : analysis ? 'Пересчитать анализ' : 'Запустить анализ'}
-              </button>
-              {job.running && (
-                <span className="muted">
-                  {job.job?.progress?.model ? `Проверяю: ${job.job.progress.model} (${job.job.progress.done} из ${job.job.progress.total})` : 'Тесты случайности…'}
-                </span>
-              )}
-              {!job.running && analysis && (
-                <span className="muted">Рассчитано {analysis.generated_at.replace('T', ' ')} по тиражам до №{analysis.last_draw_no}.</span>
-              )}
-              {stale && !job.running && <span className="warn">Появились новые тиражи — пересчитайте анализ.</span>}
-              {oldVersion && !job.running && (
-                <span className="warn" data-testid="analysis-old-version">
-                  Анализ посчитан прошлой версией программы ({oldVersion}) — новые методы и эксперимент появятся после пересчёта
-                  (нажмите «Пересчитать анализ» или дождитесь цикла автозапуска).
-                </span>
-              )}
+              <button className="btn" onClick={() => job.start()} disabled={job.running} data-testid="run-analysis">{job.running ? 'Идёт анализ…' : analysis ? 'Пересчитать анализ' : 'Запустить анализ'}</button>
+              {job.running && <span className="muted">Тесты случайности…</span>}
+              {!job.running && analysis && <span className="muted">Рассчитано {analysis.generated_at.replace('T', ' ')} по тиражам до №{analysis.last_draw_no}.</span>}
               {job.job?.status === 'error' && <span className="error">Ошибка: {job.job.error}</span>}
               {job.error && <span className="error">{job.error}</span>}
             </div>
