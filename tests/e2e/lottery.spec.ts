@@ -160,7 +160,8 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('repeats')).toContainText('Повторы по позициям выпадения')
   await expect(page.getByTestId('repeats')).toContainText('Сдвинутое число на сдвинутой позиции')
   // порядок из хаоса: лототрон и ГСЧ — отдельные наборы тиражей
-  await page.getByTestId('tab-hidden').click()\n  await page.getByTestId('tab-chaos').click()
+  await page.getByTestId('tab-hidden').click()
+  await page.getByTestId('tab-chaos').click()
   await expect(page.getByTestId('chaos-conclusion')).toContainText('Лототрон (600 тиражей)')
   await expect(page.getByTestId('chaos-conclusion')).toContainText('ГСЧ (899 тиражей)')
   await expect(page.getByTestId('chaos-prediction')).toContainText('Прогноз на тираж №13896')
@@ -188,7 +189,8 @@ test('правила игры со stoloto.ru и ожидаемый возвра
 
 test('режим Бога: запуск, промежуточный и итоговый результат', async ({ page }) => {
   await page.goto('/games/4x20')
-  await page.getByTestId('tab-hidden').click()\n  await page.getByTestId('tab-god').click()
+  await page.getByTestId('tab-hidden').click()
+  await page.getByTestId('tab-god').click()
   // поля бюджета нет: режим работает до исчерпания перебора (не дольше 8 часов)
   await expect(page.getByTestId('budget')).toHaveCount(0)
   await page.getByTestId('run-god').click()
