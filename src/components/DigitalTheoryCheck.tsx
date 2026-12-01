@@ -114,7 +114,8 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           data-testid="digital-theory-open">Проверка цифровой теории</button>
       </div>
       <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog"
-        onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect();\n          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.current?.close() }}>
+        onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.current?.close() }}>
         <div className="modal-head">
           <h2>Проверка цифровой теории</h2>
           <button className="icon-btn" type="button" aria-label="Закрыть окно"
