@@ -291,6 +291,7 @@ def evaluate_game(data: GameData, progress=None, models: list[Model] | None = No
     least_picks = least.pop("_best_picks", None)
     least_walk = least.pop("_walk_picks", None)
     anti_picks = least.pop("_anti_picks", None)
+    least_all_picks = least.pop("_picks", {})
 
     # версия 2: веса моделей по результату на последних тиражах (v2.py); только стандартные методы
     v2 = None
@@ -367,7 +368,7 @@ def evaluate_game(data: GameData, progress=None, models: list[Model] | None = No
         "least": least,
         "golden": golden,
         "v2": v2,
-        **({"_picks": {"models": all_picks, "analysis_best": best_picks, "analysis_consensus": cons_picks,
+        **({"_picks": {"models": all_picks, "least_models": least_all_picks, "analysis_best": best_picks, "analysis_consensus": cons_picks,
                        "least": least_picks, "golden": gold,
                        "split": split, "warm": warm, "full": full}} if keep_picks else {}),
     }
