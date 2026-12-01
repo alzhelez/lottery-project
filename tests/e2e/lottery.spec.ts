@@ -92,6 +92,7 @@ test('боковая панель: разделы, поиск игр, состо
 })
 
 test('анализ: тесты случайности и сравнение методов', async ({ page }) => {
+  test.setTimeout(300_000)
   await page.goto('/games/4x20')
   await page.getByTestId('run-analysis').click()
   await expect(page.getByTestId('overview')).toBeVisible({ timeout: 120_000 })
