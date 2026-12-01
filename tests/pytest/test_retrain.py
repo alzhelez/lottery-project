@@ -19,13 +19,16 @@ def test_full_retraining_checks_every_draw_after_first_200(data_dir):
     assert result["evaluation"]["to_no"] == data.draws[-1].no
     assert result["methods"]
     keys = {row["key"] for row in result["methods"]}
-    assert {"analysis_best", "analysis_consensus", "leaders_3", "least", "golden", "consensus_v2", "godmode_v2", "least_v2"} <= keys
+    assert {"analysis_best", "analysis_consensus", "godmode", "chaos", "final", "final_v2", "least", "golden", "consensus_v2", "godmode_v2", "least_v2"} <= keys
     assert any(key.startswith("least_") for key in keys)
     assert all(row["n"] == 60 for row in result["methods"])
     assert len(result["timeline"]) == 60
     assert result["timeline"][0]["no"] == data.draws[200].no
     assert result["timeline"][-1]["no"] == data.draws[-1].no
     assert {row["key"] for row in result["next"]} == {row["key"] for row in result["methods"]}
+    assert result["comparison"]["before_methods"] > 0
+    assert result["comparison"]["after_methods"] == len(result["methods"])
+    assert next(row for row in result["methods"] if row["key"] == "hot_all")["before"]["mean_hits"] is not None
     assert progress
 
 
