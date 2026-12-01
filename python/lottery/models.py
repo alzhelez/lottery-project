@@ -28,7 +28,9 @@ class Features:
         self.p = float(k) / max(self.N, 1)  # априорная частота из формата блока
         self.kbar = float(k)
         drawn = self.x.sum(axis=1, dtype=np.float64)
+        self.drawn = drawn.astype(np.float32)
         cumulative = np.concatenate(([0.0], np.cumsum(drawn)))
+        self.draw_cum = cumulative
         self.p_t = np.empty((self.T + 1, 1), dtype=np.float32)
         self.p_t[0, 0] = self.p
         if self.T:
@@ -84,12 +86,36 @@ class Features:
             return self.cum - lagged
         return self.memo(("win", w), calc)
 
+    def window_p(self, w: int | None) -> np.ndarray:
+        """Средняя базовая вероятность включения числа в том же причинном окне."""
+        def calc():
+            n_eff = self.t_index if w is None else np.minimum(self.t_index, w)
+            if w is None:
+                total = self.draw_cum
+            else:
+                lagged = np.concatenate((np.zeros(min(w, self.T + 1)), self.draw_cum[:max(self.T + 1 - w, 0)]))
+                total = self.draw_cum - lagged
+            return (total[:, None] / np.maximum(n_eff, 1) / max(self.N, 1)).astype(np.float32)
+        return self.memo(("window_p", w), calc)
+
     def window_rate(self, w: int | None) -> np.ndarray:
         """Частота относительно ожидаемой: 0 — как при честной лотерее, +1 — вдвое чаще."""
         def calc():
             n_eff = self.t_index if w is None else np.minimum(self.t_index, w)
-            return np.where(n_eff > 0, self.window(w) / np.maximum(n_eff, 1) / np.maximum(self.p_t, 1e-12) - 1.0, 0.0).astype(np.float32)
+            p = self.window_p(w)
+            return np.where(n_eff > 0, self.window(w) / np.maximum(n_eff, 1) / np.maximum(p, 1e-12) - 1.0, 0.0).astype(np.float32)
         return self.memo(("rate", w), calc)
+
+    def ewma_p(self, half_life: float) -> np.ndarray:
+        """Причинная EWMA базовой вероятности с учётом переменного размера тиража."""
+        def calc():
+            lam = 0.5 ** (1.0 / half_life)
+            y = lfilter([1.0], [1.0, -lam], self.drawn).astype(np.float32)
+            s = np.concatenate(([0.0], y))
+            norm = lfilter([1.0], [1.0, -lam], np.ones(self.T)).astype(np.float32)
+            norm = np.concatenate([[1.0], norm])
+            return (s / norm / max(self.N, 1))[:, None]
+        return self.memo(("ewma_p", half_life), calc)
 
     def ewma(self, half_life: float) -> np.ndarray:
         def calc():
@@ -98,7 +124,7 @@ class Features:
             s = np.vstack([np.zeros((1, self.N), np.float32), y])
             norm = lfilter([1.0], [1.0, -lam], np.ones(self.T)).astype(np.float32)
             norm = np.concatenate([[1.0], norm])[:, None]
-            return (s / norm / np.maximum(self.p_t, 1e-12) - 1.0).astype(np.float32)
+            return (s / norm / np.maximum(self.ewma_p(half_life), 1e-12) - 1.0).astype(np.float32)
         return self.memo(("ewma", half_life), calc)
 
     def sampled(self, kind: str, param, seed: int) -> np.ndarray:
@@ -126,12 +152,13 @@ class Features:
         def calc():
             if kind == "window":
                 n = self.t_index if param is None else np.minimum(self.t_index, param)
+                p = self.window_p(param)
                 rate = self.window(param) / np.maximum(n, 1.0)
             else:
                 lam = 0.5 ** (1.0 / param)
                 n = np.minimum(self.t_index, (1 + lam) / (1 - lam))
-                rate = np.clip((self.ewma(param) + 1.0) * self.p_t, 0.0, 1.0)
-            p = self.p_t
+                p = self.ewma_p(param)
+                rate = np.clip((self.ewma(param) + 1.0) * p, 0.0, 1.0)
             sigma2 = p * (1 - p) / np.maximum(n, 1.0)                      # (T+1)×1
             spread = rate.var(axis=1, keepdims=True)
             tau2 = np.maximum(spread - sigma2 * self.chi_q, 0.0)
@@ -244,7 +271,7 @@ class Features:
             names = ["rate10", "rate50", "rate200", "rate_all", "ewma20", "gap", "last", "markov", "pairs"]
             gap = np.log1p(self.gap() * self.p_t)
             if sampled:
-                rel = lambda kind, w, s: self.sampled(kind, w, s) / np.maximum(self.p_t, 1e-12) - 1.0  # noqa: E731
+                rel = lambda kind, w, s: self.sampled(kind, w, s) / np.maximum(self.window_p(w) if kind == "window" else self.ewma_p(w), 1e-12) - 1.0  # noqa: E731
                 rates = [rel("window", 10, 9101), rel("window", 50, 9102), rel("window", 200, 9103),
                          rel("window", None, 9104), rel("ewma", 20, 9105)]
             else:
