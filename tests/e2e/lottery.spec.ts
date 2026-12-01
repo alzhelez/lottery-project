@@ -175,6 +175,15 @@ test('анализ: тесты случайности и сравнение ме
   await page.getByText('Как это устроено').click()
   await expect(page.getByTestId('chaos-about')).toContainText('Такенса')
   await page.screenshot({ path: 'tests/e2e/.data/chaos.png', fullPage: true })
+
+  // Полное переобучение: первые 200 тиражей — обучение, все последующие — walk-forward проверка.
+  await page.getByTestId('tab-overview').click()
+  await page.getByTestId('run-full-retraining').click()
+  await expect(page.getByTestId('tab-retrained')).toBeVisible({ timeout: 240_000 })
+  await page.getByTestId('tab-retrained').click()
+  await expect(page.getByTestId('retrained-panel')).toBeVisible()
+  await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логистическая регрессия')
 })
 
 test('правила игры со stoloto.ru и ожидаемый возврат ближайшего тиража', async ({ page }) => {
