@@ -5,7 +5,7 @@ import numpy as np
 
 from .evaluate import MIN_TEST, baseline, evaluate_game, metrics
 from .least import lower_metrics
-from .models import hits
+from .models import expert_grid, hits, standard_models
 from .stats import holm
 
 
@@ -54,7 +54,15 @@ def run_full_retraining(data, progress=None) -> dict:
         required = WARMUP_DRAWS + MIN_TEST
         return {"status": "insufficient", "message": f"Нужно не менее {required} тиражей: {WARMUP_DRAWS} для обучения и {MIN_TEST} для проверки; сейчас {data.T}."}
 
-    analysis = evaluate_game(data, progress=progress, keep_picks=True, warmup=WARMUP_DRAWS)
+    # Базовая версия и расширенный пул считаются на одном и том же OOS-отрезке:
+    # первые 200 тиражей — единственный начальный обучающий префикс.
+    before_analysis = evaluate_game(data, keep_picks=False, warmup=WARMUP_DRAWS)
+    from .chaos import chaos_models
+    extended = standard_models() + expert_grid(1) + [m for m in chaos_models() if not m.control]
+    # Ключи совпадающих стандартных/экспертных моделей объединяем, чтобы один метод
+    # не учитывался дважды в голосовании и поправке за множественные проверки.
+    models = list({m.key: m for m in extended}.values())
+    analysis = evaluate_game(data, progress=progress, models=models, keep_picks=True, warmup=WARMUP_DRAWS)
     if analysis.get("status") != "ok":
         return {"status": analysis.get("status", "insufficient"),
                 "message": analysis.get("message", "Не удалось выполнить walk-forward проверку.")}
@@ -80,6 +88,15 @@ def run_full_retraining(data, progress=None) -> dict:
     method_rows = []
     hits_by_key: dict[str, np.ndarray] = {}
     candidate_keys = []
+    before_by_key: dict[str, dict] = {}
+    for item in before_analysis.get("models", []):
+        before_by_key[item["key"]] = {"n": item.get("all", {}).get("n", 0),
+            "mean_hits": item.get("all", {}).get("mean_hits"),
+            "excess_pct": item.get("all", {}).get("excess_pct")}
+    for item in (before_analysis.get("least") or {}).get("methods", []):
+        before_by_key[item["key"]] = {"n": item.get("selection", {}).get("n", 0),
+            "mean_hits": item.get("selection", {}).get("mean_hits"),
+            "excess_pct": item.get("selection", {}).get("deficit_pct")}
 
     for key, picks in method_picks.items():
         model = model_info.get(key, {})
@@ -96,6 +113,7 @@ def run_full_retraining(data, progress=None) -> dict:
             "family": model.get("family", "anti" if lower else "ensemble"),
             "control": bool(anti.get("control", model.get("control", False))),
             "direction": "lower" if lower else "higher",
+            "before": before_by_key.get(key),
             **measure,
         }
         if lower:
@@ -157,6 +175,11 @@ def run_full_retraining(data, progress=None) -> dict:
             "baseline_mean": baseline_mean,
         },
         "methods": method_rows,
+        "comparison": {
+            "protocol": "Обе версии проверены на тиражах после первых 200; базовая версия использует стандартный пул, расширенная — стандартные, экспертные и архивные методы.",
+            "before_methods": len(before_by_key),
+            "after_methods": len(method_rows),
+        },
         "best": best["key"] if best else None,
         "next": next_rows,
         "timeline": timeline,
