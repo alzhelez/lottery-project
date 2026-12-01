@@ -21,6 +21,7 @@ export interface RetrainedResult {
   next?: Array<{ key: string; title: string; numbers: number[][] }>
   timeline?: TimelineRow[]
   timeline_note?: string
+  analysis_conclusion?: string
 }
 
 export function RetrainedPanel({ result }: { result: RetrainedResult }) {
