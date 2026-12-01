@@ -1314,6 +1314,27 @@ def _write_json_quiet(path: Path, payload: dict) -> None:
 MAX_GODMODE_MIN = 480.0     # режим Бога работает до исчерпания перебора, но не дольше 8 часов
 
 
+def cmd_retrain(args) -> None:
+    """Полное walk-forward переобучение всех методов после первых 200 тиражей."""
+    from lottery.retrain import run_full_retraining
+    data = load_game_data(get_game(args.game))
+    if not data.fmt.supported:
+        raise SystemExit(f"Формат игры не поддерживается: {data.fmt.reason}")
+    folder = results_dir(args.game)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "retrained.json"
+    result = run_full_retraining(data, progress=lambda p: emit({"type": "progress", **p}))
+    if result.get("status") != "ok":
+        save_json(path, result)
+        emit({"type": "result", "path": str(path), "status": result.get("status")})
+        say(result.get("message", "Недостаточно данных"))
+        return
+    save_json(path, result)
+    emit({"type": "result", "path": str(path), "status": "ok"})
+    say(f"Переобучение завершено: проверено {result['evaluation']['count']} тиражей, "
+        f"методов: {len(result['methods'])}. Отчёт: {path}")
+
+
 def cmd_godmode(args) -> None:
     from lottery.godmode import run_godmode
     """data = load_game_data(get_game(args.game))"""
@@ -1819,7 +1840,7 @@ def main() -> None:
     sub.add_parser("scan")
     p = sub.add_parser("analyze")
     p.add_argument("--game", required=True)
-    p = sub.add_parser("repeats", help="повторы по позициям выпадения: все задержки и сдвиги")
+    p = sub.add_parser("retrain", help="полное walk-forward переобучение после первых 200 тиражей")\n    p.add_argument("--game", required=True)\n    p = sub.add_parser("repeats", help="повторы по позициям выпадения: все задержки и сдвиги")
     p.add_argument("--game", required=True)
     p = sub.add_parser("chaos", help="порядок из хаоса: динамика тиражей отдельно по лототрону и ГСЧ")
     p.add_argument("--game", required=True)
@@ -1893,7 +1914,7 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
-                "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds,
+                "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
                 "rules": cmd_rules, "nextdraw": cmd_nextdraw, "chaos": cmd_chaos, "archive": cmd_archive,
                 "repeats": cmd_repeats, "mytickets": cmd_mytickets, "backup": cmd_backup,
