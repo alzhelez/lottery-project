@@ -123,7 +123,7 @@ export function GameView({ info }: { info: Info }) {
           {info.nextNo != null && (info.activity.active ? (
             <div className="next-draw" data-testid="next-draw">
               <span className="next-label">Прогноз на тираж</span>
-              <div className="next-draw-row"><span className="next-no">№{info.nextNo}</span>{nextDrawDate && (() => { const target = new Date(nextDrawDate).getTime() - 5 * 60_000; return target > clock ? <div className="countdown head-countdown" data-testid="countdown" aria-live="off"><span className="countdown-label">до тиража</span><span className="countdown-value">{countdown(target - clock)}</span></div> : null })()}</div>
+              <div className="next-draw-row"><span className="next-no">№{info.nextNo}</span>{nextDrawDate && (() => { const drawAt = new Date(nextDrawDate).getTime(); const target = drawAt - 5 * 60_000; return drawAt > clock ? <div className="countdown head-countdown" data-testid="countdown" aria-live="off"><span className="countdown-label">до тиража (−5 мин)</span><span className="countdown-value">{countdown(target - clock)}</span></div> : null })()}</div>
             </div>
           ) : (
             <div className="next-draw inactive" data-testid="next-draw">
