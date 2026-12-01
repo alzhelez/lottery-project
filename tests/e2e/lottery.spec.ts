@@ -199,8 +199,8 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('retrained-methods')).toBeVisible({ timeout: 240_000 })
   await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
   await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логрегрессия')
-  await expect(page.getByTestId('retrained-methods')).toContainText('До переобучения')
-  await expect(page.getByTestId('retrained-methods')).toContainText('После переобучения')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Угадано до')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Угадано после')
   await expect(page.getByTestId('retrained-methods')).toContainText('Порядок из хаоса')
 })
 
