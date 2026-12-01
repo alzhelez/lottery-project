@@ -160,7 +160,7 @@ export function GameView({ info }: { info: Info }) {
           <div className="tabs" role="tablist">
             {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id) || (t.id === 'retrained' && (retrained || retrainJob.running || retrainJob.job?.status === 'error'))).map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
-                onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
+                onClick={(event) => { setTab(t.id); event.currentTarget.closest('details')?.removeAttribute('open') }} data-testid={`tab-${t.id}`}>{t.label}</button>
             ))}
             <details className="hidden-tabs">
               <summary className="tab" data-testid="tab-hidden">Скрытое</summary>
