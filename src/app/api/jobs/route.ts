@@ -6,9 +6,9 @@ export const dynamic = 'force-dynamic'
 
 const KINDS: JobKind[] = [
   'fetch', 'scan', 'analyze', 'godmode', 'auto', 'rules',
-  'chaos', 'godmode_all', 'retro', 'archive', 'reset'
+  'chaos', 'godmode_all', 'retro', 'archive', 'reset', 'retrain'
 ]
-const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset']
+const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset', 'retrain']
 
 function parse(kind: unknown, game: unknown): { kind: JobKind; game: string | null } | string {
   if (!KINDS.includes(kind as JobKind)) return 'Неизвестный тип задачи'
