@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .evaluate import baseline, evaluate_game, metrics
+from .evaluate import MIN_TEST, baseline, evaluate_game, metrics
 from .least import lower_metrics
 from .models import hits
 from .stats import holm
@@ -18,7 +18,6 @@ EXTRA_TITLES = {
     "least": "Наименее вероятные: пошаговый выбор",
     "least_consensus": "Консенсус наименее вероятных",
     "golden": "Золотая середина",
-    "final_v2": "Финальное предсказание v2",
     "consensus_v2": "Консенсус v2",
     "godmode_v2": "Переобучаемый режим v2",
     "least_v2": "Наименее вероятные v2",
@@ -51,8 +50,9 @@ def run_full_retraining(data, progress=None) -> dict:
     лидера, консенсус, все анти-методы, «Золотая середина» и v2. Все picks для OOS-отрезка
     причинные; подробный журнал для UI ограничен последними 100 строками.
     """
-    if data.T <= WARMUP_DRAWS:
-        return {"status": "insufficient", "message": f"Нужно больше {WARMUP_DRAWS} тиражей; сейчас {data.T}."}
+    if data.T < WARMUP_DRAWS + MIN_TEST:
+        required = WARMUP_DRAWS + MIN_TEST
+        return {"status": "insufficient", "message": f"Нужно не менее {required} тиражей: {WARMUP_DRAWS} для обучения и {MIN_TEST} для проверки; сейчас {data.T}."}
 
     analysis = evaluate_game(data, progress=progress, keep_picks=True, warmup=WARMUP_DRAWS)
     if analysis.get("status") != "ok":
