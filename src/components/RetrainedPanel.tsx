@@ -50,7 +50,7 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
       {result.comparison?.protocol && <p className="muted small">{result.comparison.protocol}</p>}
       <div className="table-wrap">
         <table className="data" data-testid="retrained-methods">
-          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">До переобучения</th><th className="r">После переобучения</th><th className="r">Изменение</th><th className="r">Отрыв от случайного</th><th className="r">p</th><th className="r">p с поправкой</th></tr></thead>
+          <thead><tr><th>Метод</th><th className="r">Тиражей</th><th className="r">Угадано до</th><th className="r">Угадано после</th><th className="r">Изменение</th><th className="r">Отрыв до</th><th className="r">Отрыв после</th><th className="r">p после</th><th className="r">p с поправкой</th></tr></thead>
           <tbody>
             {methods.map((m) => (
               <tr key={m.key} className={m.key === result.best ? 'best' : m.control ? 'control' : ''}>
@@ -59,6 +59,7 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
                 <td className="r num">{m.before?.mean_hits == null ? '—' : num(m.before.mean_hits, 3)}</td>
                 <td className="r num">{num(m.mean_hits, 3)}</td>
                 <td className="r num">{m.before?.mean_hits == null ? '—' : (m.mean_hits - m.before.mean_hits >= 0 ? '+' : '') + num(m.mean_hits - m.before.mean_hits, 3)}</td>
+                <td className="r num">{m.before?.excess_pct == null ? '—' : pct(m.before.excess_pct)}</td>
                 <td className="r num"><span className="sub">{m.direction === 'lower' ? 'реже' : 'чаще'}</span> {pct(m.excess_pct)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_better)}</td>
                 <td className="r num">{m.control ? '—' : pval(m.p_adjusted ?? m.p_better)}</td>
