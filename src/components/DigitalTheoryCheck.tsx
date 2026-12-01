@@ -91,7 +91,8 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           if (bit !== '1') return null
           const number = numbers[blockIndex][i]
           selectedByBlock[blockIndex].push(number)
-          const counts = countsByBlock[blockIndex]\n          counts.set(number, (counts.get(number) ?? 0) + 1)
+          const counts = countsByBlock[blockIndex]
+          counts.set(number, (counts.get(number) ?? 0) + 1)
           return number
         }))
         output.push({ short: row.short, title: row.title, slots })
@@ -112,7 +113,8 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
         <button className="btn btn-ghost" onClick={() => { setError(''); setResult(null); dialog.current?.showModal() }}
           data-testid="digital-theory-open">Проверка цифровой теории</button>
       </div>
-      <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog"\n        onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
+      <dialog ref={dialog} className="modal digital-theory-dialog" data-testid="digital-theory-dialog"
+        onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
         <div className="modal-head">
           <h2>Проверка цифровой теории</h2>
           <button className="icon-btn" type="button" aria-label="Закрыть окно"
