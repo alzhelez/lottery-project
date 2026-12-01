@@ -18,6 +18,9 @@ def test_full_retraining_checks_every_draw_after_first_200(data_dir):
     assert result["evaluation"]["from_no"] == data.draws[200].no
     assert result["evaluation"]["to_no"] == data.draws[-1].no
     assert result["methods"]
+    keys = {row["key"] for row in result["methods"]}
+    assert {"analysis_best", "analysis_consensus", "leaders_3", "least", "golden", "final_v2", "consensus_v2", "godmode_v2", "least_v2"} <= keys
+    assert any(key.startswith("least_") for key in keys)
     assert all(row["n"] == 60 for row in result["methods"])
     assert len(result["timeline"]) == 60
     assert result["timeline"][0]["no"] == data.draws[200].no
