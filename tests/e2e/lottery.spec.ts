@@ -115,20 +115,21 @@ test('анализ: тесты случайности и сравнение ме
   const theoryNextResponse = await page.request.get('/api/games/4x20/next')
   expect(theoryNextResponse.ok()).toBeTruthy()
   const theoryNext = await theoryNextResponse.json() as { sources: Array<{ source: string; numbers: number[][] }> }
-  const picked = ['final', 'analysis_consensus'].map((source) => {
+  const pickedByBlock = [0, 1].map((block) => ['final', 'analysis_consensus'].map((source) => {
     const forecast = theoryNext.sources.find((item) => item.source === source)
-    expect(forecast?.numbers?.[0]?.[0]).toBeDefined()
-    return forecast!.numbers[0][0]
-  })
-  const uniquePicked = [...new Set(picked)]
-  const repeatedPicked = uniquePicked.filter((number) => picked.filter((value) => value === number).length > 1)
-  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniquePicked.length)
-  await expect(theory.locator('.digital-mask-empty')).toHaveCount(14)
-  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedPicked.length)
+    expect(forecast?.numbers?.[block]?.[0]).toBeDefined()
+    return forecast!.numbers[block][0]
+  }))
+  const uniqueByBlock = pickedByBlock.map((picked) => [...new Set(picked)])
+  const repeatedByBlock = uniqueByBlock.map((unique, block) => unique.filter((number) => pickedByBlock[block].filter((value) => value === number).length > 1))
+  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniqueByBlock.reduce((sum, values) => sum + values.length, 0))
+  await expect(theory.locator('.digital-mask-empty')).toHaveCount(12)
+  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedByBlock.reduce((sum, values) => sum + values.length, 0))
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
   expect(await digitalExport.text()).toContain('за последний тираж')
-  await page.getByRole('button', { name: 'Закрыть окно' }).click()
+  await page.mouse.click(1, 1)
+  await expect(page.getByTestId('digital-theory-dialog')).not.toBeVisible()
   for (const id of ['next-analysis_best', 'next-golden', 'next-chaos', 'next-archive']) await expect(page.getByTestId(id)).toHaveCount(0)
   // пока метод один, общих чисел не выделяем: «Ф» повторяет «К»
   await expect(page.getByTestId('next-common')).toHaveCount(0)
