@@ -33,6 +33,14 @@ class Features:
         self.p_t[0, 0] = self.p
         if self.T:
             self.p_t[1:, 0] = (cumulative[1:] / np.arange(1, self.T + 1) / max(self.N, 1)).astype(np.float32)
+        # Для переменного K вероятность совместного выпадения j при условии выпадения i
+        # равна sum(K*(K-1)) / (sum(K)*(N-1)), а не (mean(K)-1)/(N-1).
+        pair_cumulative = np.concatenate(([0.0], np.cumsum(drawn * (drawn - 1.0))))
+        self.p_pair_t = np.empty((self.T + 1, 1), dtype=np.float32)
+        self.p_pair_t[0, 0] = max((float(k) - 1.0) / max(self.N - 1, 1), 0.0)
+        if self.T:
+            denom = np.maximum(cumulative[1:] * max(self.N - 1, 1), 1e-12)
+            self.p_pair_t[1:, 0] = (pair_cumulative[1:] / denom).astype(np.float32)
         self._cache: dict = {}
         self.cum = np.vstack([np.zeros((1, self.N), np.float32), np.cumsum(self.x, axis=0, dtype=np.float32)])
         self.t_index = np.arange(self.T + 1, dtype=np.float32)[:, None]
@@ -158,7 +166,7 @@ class Features:
     def pairs_sampled(self, seed: int) -> np.ndarray:
         def calc():
             kbar_t = self.p_t * self.N
-            pp = np.maximum((kbar_t - 1.0) / max(self.N - 1, 1), 1e-9)
+            pp = np.maximum(self.p_pair_t, 1e-9)
             sigma2 = (1 - pp) / (np.maximum(kbar_t, 1.0) * np.maximum(self.t_index - 1.0, 1.0) * np.maximum(self.p_t, 1e-12) * pp)
             return self.eb_sample(self.pairs() - 1.0, sigma2, seed)
         return self.memo(("pairs_s", seed), calc)
@@ -178,7 +186,7 @@ class Features:
     def markov(self, decay: float = 1.0, prior: float = 1.0) -> np.ndarray:
         """Переходы «число i в тираже t−1 → число j в тираже t».
 
-        Оценка j = средняя по числам прошлого тиража вероятность перехода, делённая на k/N
+        Оценка j = средняя по числам прошлого тиража вероятность перехода, делённая на причинную базовую частоту
         (1 — нет связи). Счётчики могут «забывать» прошлое с коэффициентом decay.
         """
         def calc():
@@ -214,7 +222,7 @@ class Features:
                 cur = x[t - 1]
                 # связи берутся по тиражам 0..t−2, затем в счётчики добавляется тираж t−1
                 if t >= 2:
-                    p_pair = max((float(self.p_t[t, 0]) * n - 1.0) / max(n - 1, 1), 1e-9)
+                    p_pair = max(float(self.p_pair_t[t, 0]), 1e-9)
                     probs = (a + prior * p_pair) / (occ[:, None] + prior)
                     np.fill_diagonal(probs, 0.0)
                     s[t] = (cur @ probs) / max(cur.sum(), 1.0) / p_pair
