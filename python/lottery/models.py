@@ -19,13 +19,13 @@ from scipy.special import ndtri
 class Features:
     """Кэш общих вычислений по одной матрице X — модели и признаки переиспользуют их."""
 
-    def __init__(self, x: np.ndarray, k: int):
+    def __init__(self, x: np.ndarray, k: int, prior_p: float | None = None):
         self.x = x.astype(np.float32, copy=False)
         self.T, self.N = x.shape
         self.k = k
         # Базовая частота не должна оцениваться по всему архиву: в бинго размер тиража меняется,
         # и глобальное среднее подглядывало бы в будущие тиражи. p_t[t] использует только строки < t.
-        self.p = float(k) / max(self.N, 1)  # априорная частота из формата блока
+        self.p = float(prior_p if prior_p is not None else k / max(self.N, 1))  # нейтральный prior для переменных блоков
         self.kbar = float(k)
         drawn = self.x.sum(axis=1, dtype=np.float64)
         self.drawn = drawn.astype(np.float32)
@@ -39,7 +39,7 @@ class Features:
         # равна sum(K*(K-1)) / (sum(K)*(N-1)), а не (mean(K)-1)/(N-1).
         pair_cumulative = np.concatenate(([0.0], np.cumsum(drawn * (drawn - 1.0))))
         self.p_pair_t = np.empty((self.T + 1, 1), dtype=np.float32)
-        self.p_pair_t[0, 0] = max((float(k) - 1.0) / max(self.N - 1, 1), 0.0)
+        self.p_pair_t[0, 0] = max((self.p * self.N - 1.0) / max(self.N - 1, 1), 0.0)
         if self.T:
             denom = np.maximum(cumulative[1:] * max(self.N - 1, 1), 1e-12)
             self.p_pair_t[1:, 0] = (pair_cumulative[1:] / denom).astype(np.float32)
