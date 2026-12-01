@@ -5,6 +5,7 @@ from conftest import ROOT  # noqa: F401  (путь к движку)
 from lottery import stoloto
 from lottery.drawfile import Draw, block_values, infer_format, load_game_data, write_draws
 from lottery.evaluate import baseline, baseline_pmf, evaluate_game
+from lottery.models import Features, standard_models
 from lottery.games import draws_path, get_game
 from lottery.stats import freq_uniformity, serial_overlap
 
@@ -96,6 +97,32 @@ def test_variable_tests_are_calibrated():
 def _bingo_game(draws, slug="bingotest"):
     write_draws(draws_path(slug), draws)
     return load_game_data(get_game(slug))
+
+
+
+def test_variable_draw_model_features_do_not_look_ahead(data_dir):
+    """Базовая частота для переменного размера тиража оценивается только по прошлым тиражам."""
+    draws = bingo_draws(400, seed=81, ordered=False)
+    data = _bingo_game(draws, slug="bingo-causal")
+    spec = data.fmt.blocks[0]
+
+    def matrix(rows):
+        x = np.zeros((len(rows), spec.size), np.float32)
+        for t, draw in enumerate(rows):
+            for value in block_values(draw, spec):
+                x[t, value - spec.lo] = 1
+        return x
+
+    x = matrix(draws)
+    changed_draws = bingo_draws(150, seed=82, ordered=False)
+    x_changed = x.copy()
+    x_changed[250:] = matrix(changed_draws[:150])
+    t = 250
+    for model in standard_models():
+        before = model.scores(Features(x, spec.count))
+        after = model.scores(Features(x_changed, spec.count))
+        np.testing.assert_allclose(before[:t + 1], after[:t + 1], rtol=1e-5, atol=1e-5,
+                                   err_msg=f"{model.key} used future variable draw sizes")
 
 
 def test_baseline_matches_simulation(data_dir):
