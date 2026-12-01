@@ -131,7 +131,7 @@ export function readJson<T = unknown>(file: string): T | null {
   }
 }
 
-export function readResult(slug: string, kind: 'analysis' | 'godmode') {
+export function readResult(slug: string, kind: 'analysis' | 'godmode' | 'retrained') {
   return readJson(resultsFile(slug, `${kind}.json`))
 }
 

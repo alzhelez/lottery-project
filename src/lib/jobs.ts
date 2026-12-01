@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dataDir, PROJECT_ROOT, resultsFile } from './paths'
 
-export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset'
+export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset' | 'retrain'
 export type JobStatus = 'running' | 'done' | 'error' | 'cancelled'
 
 export interface Job {
@@ -124,6 +124,8 @@ function argsFor(kind: JobKind, game: string | null, params: Record<string, unkn
       return ['scan']
     case 'analyze':
       return ['analyze', '--game', game!]
+    case 'retrain':
+      return ['retrain', '--game', game!]
     case 'godmode':
       return ['godmode', '--game', game!, '--budget', String(params.budget ?? 480), ...(params.resume ? ['--resume'] : [])]
     case 'auto':

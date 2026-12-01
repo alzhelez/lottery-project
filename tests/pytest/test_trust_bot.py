@@ -162,7 +162,7 @@ def test_bot_analysis_button(monkeypatch):
     assert len(started) == 1
     done = bot.analysis_done_message(14, {"games": {"5x36": {"ranking": ["golden", "godmode"], "sources": {"golden": {"trust": 99.0, "few": False},
                                                                                                    "godmode": {"trust": 71.0, "few": False}}}}})
-    assert "Анализ за 2 недели завершён" in done and "5 из 36: Б Режим Бога — 71" in done      # архивный З — не лидер
+    assert "Анализ за 2 недели завершён" in done and "5 из 36: Б Переобучаемый режим — 71" in done      # архивный З — не лидер
 
 
 # ── бот ───────────────────────────────────────────────────────────────────

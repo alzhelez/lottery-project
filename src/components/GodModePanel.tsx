@@ -61,7 +61,7 @@ export function GodModePanel({ info }: { info: Info }) {
   return (
     <section className="panel" data-testid="godmode">
       <p>
-        Потиражный режим: для каждого тиража по порядку все модели делают прогноз только по предыдущим тиражам,
+        Потиражный переобучаемый режим: для каждого тиража по порядку все модели делают прогноз только по предыдущим тиражам,
         результат сверяется с выпавшими числами. Прогноз даёт стратегия «лидер за всю историю»: на каждый тираж
         берётся модель, которая угадала больше всех за все предыдущие тиражи. Пул моделей расширяется (сетка
         параметров, бустинг, поиск комбинаций признаков), пока перебор не исчерпан — обычно минуты, — но не
@@ -73,7 +73,7 @@ export function GodModePanel({ info }: { info: Info }) {
           : (
             <>
               <button className="btn" onClick={() => job.start({})} data-testid="run-god">
-                {state?.resumable ? 'Начать заново' : 'Запустить режим Бога'}
+                {state?.resumable ? 'Начать заново' : 'Запустить переобучаемый режим'}
               </button>
               {state?.resumable && !state.exhausted && (
                 <button className="btn btn-ghost" onClick={() => job.start({ resume: true })} data-testid="resume-god">
@@ -104,7 +104,7 @@ export function GodModePanel({ info }: { info: Info }) {
       {job.job?.status === 'cancelled' && <p className="muted">Остановлено. Показан последний сохранённый результат.</p>}
 
       {res && <GodResultView r={res} info={info} rows={rows} setRows={setRows} />}
-      {!res && !job.running && <p className="empty">Режим Бога ещё не запускался для этой игры.</p>}
+      {!res && !job.running && <p className="empty">Переобучаемый режим ещё не запускался для этой игры.</p>}
     </section>
   )
 }
@@ -117,7 +117,7 @@ function GodResultView({ r, info, rows, setRows }: { r: GodResult; info: Info; r
       <p className="muted small">
         {r.complete ? (r.exhausted ? 'Завершено: перебор исчерпан' : 'Завершено (время вышло)') : `Промежуточный итог (стадия «${r.stage}»)`} {r.generated_at.replace('T', ' ')},
         экспертов: {r.experts}, время: {duration(r.elapsed_seconds)}.
-        {r.comprehensive && <> Результат всеобъемлющего режима: эксперты проверялись с {r.comprehensive.from}-го тиража (№{r.comprehensive.from_no}).</>}
+        {r.comprehensive && <> Результат полного режима: эксперты проверялись с {r.comprehensive.from}-го тиража (№{r.comprehensive.from_no}).</>}
         {stale && <span className="warn"> Появились новые тиражи — запустите заново.</span>}
       </p>
       <div className="callout">{r.verdict}</div>

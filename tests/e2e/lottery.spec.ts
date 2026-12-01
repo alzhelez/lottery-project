@@ -92,6 +92,7 @@ test('боковая панель: разделы, поиск игр, состо
 })
 
 test('анализ: тесты случайности и сравнение методов', async ({ page }) => {
+  test.setTimeout(300_000)
   await page.goto('/games/4x20')
   await page.getByTestId('run-analysis').click()
   await expect(page.getByTestId('overview')).toBeVisible({ timeout: 120_000 })
@@ -105,27 +106,31 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('next-final')).toContainText('Финальное предсказание')
   // цифровая маска выбирает числа строго по позициям прогноза; выгрузка поддерживает и последние N тиражей
   await page.getByTestId('digital-theory-open').click()
-  await page.getByTestId('digital-theory-input').fill('ФП\t1000/0000\nКМ\t1000/0000')
+  await page.getByRole('button', { name: 'Вставить пример' }).click()
+  await expect(page.getByTestId('digital-theory-input')).toHaveValue(/^ФП/)
+  await expect(page.getByTestId('digital-theory-input')).not.toHaveValue(/Ряд\s+Прогноз/)
+  await page.getByTestId('digital-theory-input').fill('ФП\t1000/1000\nКМ\t1000/1000')
   await page.getByTestId('digital-theory-process').click()
   const theory = page.getByTestId('digital-theory-results')
   await expect(theory).toContainText('Финальное предсказание')
   const theoryNextResponse = await page.request.get('/api/games/4x20/next')
   expect(theoryNextResponse.ok()).toBeTruthy()
   const theoryNext = await theoryNextResponse.json() as { sources: Array<{ source: string; numbers: number[][] }> }
-  const picked = ['final', 'analysis_consensus'].map((source) => {
+  const pickedByBlock = [0, 1].map((block) => ['final', 'analysis_consensus'].map((source) => {
     const forecast = theoryNext.sources.find((item) => item.source === source)
-    expect(forecast?.numbers?.[0]?.[0]).toBeDefined()
-    return forecast!.numbers[0][0]
-  })
-  const uniquePicked = [...new Set(picked)]
-  const repeatedPicked = uniquePicked.filter((number) => picked.filter((value) => value === number).length > 1)
-  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniquePicked.length)
-  await expect(theory.locator('.digital-mask-empty')).toHaveCount(14)
-  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedPicked.length)
+    expect(forecast?.numbers?.[block]?.[0]).toBeDefined()
+    return forecast!.numbers[block][0]
+  }))
+  const uniqueByBlock = pickedByBlock.map((picked) => [...new Set(picked)])
+  const repeatedByBlock = uniqueByBlock.map((unique, block) => unique.filter((number) => pickedByBlock[block].filter((value) => value === number).length > 1))
+  await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniqueByBlock.reduce((sum, values) => sum + values.length, 0))
+  await expect(theory.locator('.digital-mask-empty')).toHaveCount(12)
+  await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedByBlock.reduce((sum, values) => sum + values.length, 0))
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
   expect(await digitalExport.text()).toContain('за последний тираж')
-  await page.getByRole('button', { name: 'Закрыть окно' }).click()
+  await page.mouse.click(1, 1)
+  await expect(page.getByTestId('digital-theory-dialog')).not.toBeVisible()
   for (const id of ['next-analysis_best', 'next-golden', 'next-chaos', 'next-archive']) await expect(page.getByTestId(id)).toHaveCount(0)
   // пока метод один, общих чисел не выделяем: «Ф» повторяет «К»
   await expect(page.getByTestId('next-common')).toHaveCount(0)
@@ -160,7 +165,10 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('repeats')).toContainText('Повторы по позициям выпадения')
   await expect(page.getByTestId('repeats')).toContainText('Сдвинутое число на сдвинутой позиции')
   // порядок из хаоса: лототрон и ГСЧ — отдельные наборы тиражей
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-chaos').click()
+  // Выбор вкладки в меню «Скрытое» должен автоматически закрыть меню.
+  await expect(page.locator('.hidden-tabs[open]')).toHaveCount(0)
   await expect(page.getByTestId('chaos-conclusion')).toContainText('Лототрон (600 тиражей)')
   await expect(page.getByTestId('chaos-conclusion')).toContainText('ГСЧ (899 тиражей)')
   await expect(page.getByTestId('chaos-prediction')).toContainText('Прогноз на тираж №13896')
@@ -170,10 +178,21 @@ test('анализ: тесты случайности и сравнение ме
   await page.getByText('Как это устроено').click()
   await expect(page.getByTestId('chaos-about')).toContainText('Такенса')
   await page.screenshot({ path: 'tests/e2e/.data/chaos.png', fullPage: true })
+
+  // Полное переобучение: первые 200 тиражей — обучение, все последующие — walk-forward проверка.
+  await page.getByTestId('tab-overview').click()
+  await page.getByTestId('run-full-retraining').click()
+  await expect(page.getByTestId('tab-retrained')).toBeVisible({ timeout: 240_000 })
+  await page.getByTestId('tab-retrained').click()
+  await expect(page.getByTestId('retrained-panel')).toBeVisible()
+  await expect(page.getByTestId('retrained-methods')).toBeVisible({ timeout: 240_000 })
+  await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логистическая регрессия')
 })
 
 test('правила игры со stoloto.ru и ожидаемый возврат ближайшего тиража', async ({ page }) => {
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-rules').click()
   const rules = page.getByTestId('rules')
   await expect(rules).toContainText('10:00 (лототрон)')
@@ -182,12 +201,14 @@ test('правила игры со stoloto.ru и ожидаемый возвра
   await expect(page.getByTestId('rules-table')).toContainText('4 + 3')
   await expect(page.getByTestId('rules-superprize')).toContainText('300 000 000 ₽')
   await expect(page.getByTestId('rules-return')).toHaveText(/\d,\d+/)
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('next-draw-return')).toContainText('Ближайший тираж №13896')
 })
 
 test('режим Бога: запуск, промежуточный и итоговый результат', async ({ page }) => {
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-god').click()
   // поля бюджета нет: режим работает до исчерпания перебора (не дольше 8 часов)
   await expect(page.getByTestId('budget')).toHaveCount(0)
@@ -210,7 +231,7 @@ test('журнал прогнозов: запись до тиража и све�
   // «Обзор»: числа, которые есть у каждого метода (Ф, К, Б), обведены; Н в сравнении не участвует
   await page.getByTestId('tab-overview').click()
   const card = page.getByTestId('next-card')
-  await expect(page.getByTestId('next-godmode')).toContainText('Режим Бога')
+  await expect(page.getByTestId('next-godmode')).toContainText('Переобучаемый режим')
   await expect(page.getByTestId('next-common')).toContainText('(Ф, К, Б)')
   // версия 2 — отдельным блоком: Ф2, К2, Б2, Н2; в подсветке общих чисел не участвует
   const v2 = page.getByTestId('next-v2')
@@ -267,13 +288,13 @@ test('журнал прогнозов: запись до тиража и све�
   await page.getByTestId('journal-draw').click()
   await expect(page.getByTestId('journal-source-row').filter({ hasText: 'сверен' })).toHaveCount(11)
   const summary = page.getByTestId('journal-summary')
-  // строка метода первой версии: «Режим Бога», но не «Режим Бога v2»
+  // строка метода первой версии: «Режим Бога», но не «Переобучаемый режим v2»
   const v1row = (title: string) => summary.locator('tr').filter({ hasText: new RegExp(`^${title}(?! v2)`) })
   await expect(v1row('Наименее вероятные')).toContainText('цель — выпасть реже случайного')
-  for (const title of ['Лучший метод анализа', 'Консенсус методов', 'Режим Бога', 'Порядок из хаоса', 'Золотая середина', 'Финальное предсказание', 'Наименее вероятные']) {
+  for (const title of ['Лучший метод анализа', 'Консенсус методов', 'Переобучаемый режим', 'Порядок из хаоса', 'Золотая середина', 'Финальное предсказание', 'Наименее вероятные']) {
     await expect(v1row(title).locator('td').nth(1)).toHaveText('1')
   }
-  for (const title of ['Консенсус v2', 'Режим Бога v2', 'Финальное предсказание v2', 'Наименее вероятные v2']) {
+  for (const title of ['Консенсус v2', 'Переобучаемый режим v2', 'Финальное предсказание v2', 'Наименее вероятные v2']) {
     await expect(summary.locator('tr', { hasText: title }).locator('td').nth(1)).toHaveText('1')
   }
   await page.screenshot({ path: 'tests/e2e/.data/journal.png', fullPage: true })
@@ -327,6 +348,7 @@ test('статистика: анализ за период, доверие к м
 
   // та же статистика — вкладкой на странице игры: блок этой игры сразу раскрыт
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-stats').click()
   const tab = page.getByTestId('stats-tab')
   await expect(tab.getByTestId('stats-game')).toHaveCount(1)
@@ -391,6 +413,7 @@ test('автоанализ тиражей, «Пересчитать предск
 
 test('шансы: точные вероятности и возврат по введённым призам', async ({ page }) => {
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('jackpot-odds')).toHaveText('1 из 23 474 025')
   await page.getByTestId('ticket-price').fill('150')
@@ -400,6 +423,7 @@ test('шансы: точные вероятности и возврат по в�
   await expect(page.getByTestId('return')).not.toHaveText('—')
   await page.getByTestId('save-prizes').click()
   await page.reload()
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('prize-4+4')).toHaveValue('10000000')
 
@@ -410,6 +434,7 @@ test('шансы: точные вероятности и возврат по в�
 
 test('билеты: непопулярные комбинации и проверка своей', async ({ page }) => {
   await page.goto('/games/6x45plus')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-tickets').click()
   await page.getByTestId('ticket-count').fill('3')
   await page.getByTestId('generate').click()
@@ -433,6 +458,7 @@ test('мои билеты: внесение, сверка с тиражом и �
 
   // на странице игры — вкладка «Мои билеты»: билет на два ближайших тиража
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-mine').click()
   await expect(page.getByTestId('mt-row')).toHaveCount(1)
   await page.getByTestId('mt-numbers').fill('3, 11, 17, 20 | 2, 9, 14, 19')
@@ -481,6 +507,7 @@ test('режим Бога, запущенный из консоли, виден 
   try {
     await expect.poll(() => fs.existsSync(lock), { timeout: 30_000 }).toBe(true)
     await page.goto('/games/4x20')
+    await page.getByTestId('tab-hidden').click()
     await page.getByTestId('tab-god').click()
     await expect(page.getByTestId('god-progress')).toContainText('Запущено вне приложения', { timeout: 30_000 })
     await expect(page.getByTestId('god-result')).toContainText('Завершено', { timeout: 180_000 })
@@ -502,6 +529,7 @@ test('всеобъемлющий режим Бога: все игры по оч�
   await page.getByRole('button', { name: /Не вошли/ }).click()
   await expect(page.getByTestId('godmode-all')).toContainText('Топ-3: тиражей 600')
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-god').click()
   await expect(page.getByTestId('god-result')).toContainText('Стратегия «Лидер за всю историю»')
 })

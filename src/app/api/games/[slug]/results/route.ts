@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
   const kind = new URL(req.url).searchParams.get('kind')
-  if (!isValidSlug(slug) || (kind !== 'analysis' && kind !== 'godmode')) {
+  if (!isValidSlug(slug) || (kind !== 'analysis' && kind !== 'godmode' && kind !== 'retrained')) {
     return NextResponse.json({ error: 'Неверный запрос' }, { status: 400 })
   }
   const result = readResult(slug, kind)

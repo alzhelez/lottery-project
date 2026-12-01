@@ -128,6 +128,7 @@ def evaluate(data: GameData, ev, models: list[Model], warm: int, split: int) -> 
         "_best_picks": picks_by_key[best["key"]],
         # прогнозы каждого анти-метода — для «Наименее вероятных v2» (v2.py)
         "_anti_picks": anti,
+        "_picks": picks_by_key,
         # то же, но до конца отбора анти-метод на каждый тираж выбран только по тиражам до него
         "_walk_picks": walk_forward([picks_by_key[r["key"]] for r in candidates],
                                     [ev.hits(picks_by_key[r["key"]]) for r in candidates],

@@ -98,7 +98,8 @@ class Evaluator:
 
     def __init__(self, data: GameData):
         self.data = data
-        self.features = [Features(x, s.count) for x, s in zip(data.matrices, data.fmt.blocks)]
+        self.features = [Features(x, s.count, prior_p=(1.0 / s.size if s.variable else s.count / s.size))
+                        for x, s in zip(data.matrices, data.fmt.blocks)]
         self.mean0, self.var0 = baseline(data)
         # порядок выпадения (если архив его хранит) — для метода «позиции выпадения»
         try:
@@ -152,13 +153,13 @@ def golden_picks(best_picks: list[np.ndarray], least_picks: list[np.ndarray], vo
 
 
 def evaluate_game(data: GameData, progress=None, models: list[Model] | None = None,
-                  keep_picks: bool = False) -> dict:
+                  keep_picks: bool = False, warmup: int | None = None) -> dict:
     """models — свой набор методов (по умолчанию стандартный); первый метод-контроль обязателен.
     keep_picks — вернуть в "_picks" прогнозы лучшего метода, консенсуса, эксперимента,
     наименее вероятных и «Золотой середины» на каждый тираж (ретро-проверка, retro.py; не JSON)."""
     t_total = data.T
     ev = Evaluator(data)
-    warm = warmup_size(t_total)
+    warm = warmup_size(t_total) if warmup is None else max(0, min(int(warmup), t_total))
     test_len = t_total - warm
     if test_len < MIN_TEST:
         return {"status": "insufficient",
@@ -290,6 +291,7 @@ def evaluate_game(data: GameData, progress=None, models: list[Model] | None = No
     least_picks = least.pop("_best_picks", None)
     least_walk = least.pop("_walk_picks", None)
     anti_picks = least.pop("_anti_picks", None)
+    least_all_picks = least.pop("_picks", {})
 
     # версия 2: веса моделей по результату на последних тиражах (v2.py); только стандартные методы
     v2 = None
@@ -331,7 +333,7 @@ def evaluate_game(data: GameData, progress=None, models: list[Model] | None = No
         best_walk = least_mod.walk_forward([all_picks[r["key"]] for r in candidates],
                                            [hits_by_key[r["key"]] for r in candidates], warm, split,
                                            candidates.index(best))
-        full = {"analysis_best": best_walk, "analysis_consensus": cons_picks, "least": least_walk,
+        full = {"analysis_best": best_walk, "analysis_consensus": cons_picks, "leaders_3": all_picks.get("leaders_3"), "least": least_walk,
                 "golden": (golden_picks(best_walk, least_walk, [all_picks[k] for k in voters], data.fmt.blocks)
                            if least_walk is not None and gold is not None else None),
                 **v2_picks}        # v2 честны на каждом тираже: веса — только по тиражам до него
@@ -366,7 +368,7 @@ def evaluate_game(data: GameData, progress=None, models: list[Model] | None = No
         "least": least,
         "golden": golden,
         "v2": v2,
-        **({"_picks": {"analysis_best": best_picks, "analysis_consensus": cons_picks,
+        **({"_picks": {"models": all_picks, "least_models": least_all_picks, "analysis_best": best_picks, "analysis_consensus": cons_picks,
                        "least": least_picks, "golden": gold,
                        "split": split, "warm": warm, "full": full}} if keep_picks else {}),
     }

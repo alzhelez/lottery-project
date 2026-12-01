@@ -17,6 +17,7 @@ import { DigitalTheoryCheck } from './DigitalTheoryCheck'
 import { TicketsPanel } from './TicketsPanel'
 import { useJob } from './useJob'
 import { ResetPanel } from './ResetPanel'
+import { RetrainedPanel, type RetrainedResult } from './RetrainedPanel'
 
 export interface Info {
   slug: string
@@ -34,13 +35,14 @@ const TABS = [
   { id: 'overview', label: 'Обзор' },
   { id: 'methods', label: 'Сравнение методов' },
   { id: 'chaos', label: 'Порядок из хаоса' },
-  { id: 'god', label: 'Режим Бога' },
+  { id: 'god', label: 'Переобучаемый режим' },
   { id: 'journal', label: 'Журнал прогнозов' },
   { id: 'stats', label: 'Статистика' },
   { id: 'odds', label: 'Шансы' },
   { id: 'tickets', label: 'Билеты' },
   { id: 'mine', label: 'Мои билеты' },
   { id: 'rules', label: 'Правила' },
+  { id: 'retrained', label: 'Переобучённый' },
 ] as const
 
 const EXPORTS = [
@@ -55,6 +57,7 @@ export function GameView({ info }: { info: Info }) {
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [retrained, setRetrained] = useState<RetrainedResult | null>(null)
 
   const loadAnalysis = useCallback(async () => {
     const r = await fetch(`/api/games/${info.slug}/results?kind=analysis`, { cache: 'no-store' })
@@ -63,6 +66,19 @@ export function GameView({ info }: { info: Info }) {
   }, [info.slug])
   useEffect(() => { loadAnalysis() }, [loadAnalysis])
   const job = useJob('analyze', info.slug, loadAnalysis)
+  const loadRetrained = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/games/${info.slug}/results?kind=retrained`, { cache: 'no-store' })
+      if (r.ok) {
+        const d = await r.json()
+        setRetrained(d.result ?? null)
+      }
+    } catch { /* сервер перезапускается */ }
+  }, [info.slug])
+  const retrainJob = useJob('retrain', info.slug, () => {
+    void loadRetrained().then(() => setTab('retrained'))
+  })
+  useEffect(() => { loadRetrained() }, [loadRetrained])
 
   const stale = analysis && info.last && analysis.last_draw_no !== info.last.no
   // анализ посчитан прошлой версией программы — в нём нет методов, добавленных после неё
@@ -142,15 +158,39 @@ export function GameView({ info }: { info: Info }) {
           )}
           <ResetPanel slug={info.slug} />
           <div className="tabs" role="tablist">
-            {TABS.map((t) => (
+            {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id) || (t.id === 'retrained' && (retrained || retrainJob.running || retrainJob.job?.status === 'error'))).map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
-                onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
+                onClick={(event) => { setTab(t.id); event.currentTarget.closest('details')?.removeAttribute('open') }} data-testid={`tab-${t.id}`}>{t.label}</button>
             ))}
+            <details className="hidden-tabs">
+              <summary className="tab" data-testid="tab-hidden">Скрытое</summary>
+              <div className="hidden-tab-menu">
+                {TABS.filter((t) => !['overview', 'methods', 'journal', 'retrained'].includes(t.id)).map((t) => (
+                  <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
+                    onClick={(event) => { setTab(t.id); event.currentTarget.closest('details')?.removeAttribute('open') }} data-testid={`tab-${t.id}`}>{t.label}</button>
+                ))}
+              </div>
+            </details>
           </div>
 
           {tab === 'overview' && <DigitalTheoryCheck slug={info.slug} />}
           {tab === 'overview' && <NextDrawCard slug={info.slug} stamp={analysis?.generated_at} onAnalyzed={loadAnalysis} />}
           {tab === 'overview' && <CoverageCheck slug={info.slug} />}
+          {tab === 'overview' && (
+            <div className="run-bar" data-testid="full-retraining-control">
+              <button className="btn" onClick={() => { setRetrained(null); setTab('retrained'); void retrainJob.start() }} disabled={retrainJob.running || info.draws < 260}
+                data-testid="run-full-retraining">
+                {retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}
+              </button>
+              {retrainJob.running && <span className="muted">
+                {retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}:
+                {' '}{retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}
+              </span>}
+              {info.draws < 260 && <span className="muted small">Нужно не менее 260 тиражей: 200 для обучения и 60 для проверки.</span>}
+              {retrainJob.error && <span className="error">{retrainJob.error}</span>}
+              {retrainJob.job?.status === 'error' && <span className="error">{retrainJob.job.error}</span>}
+            </div>
+          )}
 
           {(tab === 'overview' || tab === 'methods' || tab === 'chaos') && (
             <div className="run-bar">
@@ -181,6 +221,18 @@ export function GameView({ info }: { info: Info }) {
           {tab === 'methods' && (analysis ? <AnalysisMethods a={analysis} nextNo={info.nextNo} /> : loaded && <p className="empty">Запустите анализ, чтобы сравнить методы.</p>)}
           {tab === 'chaos' && <ChaosPanel slug={info.slug} chaos={analysis?.chaos} loaded={loaded} onDone={loadAnalysis} />}
           {tab === 'god' && <GodModePanel info={info} />}
+          {tab === 'retrained' && retrained && <RetrainedPanel result={retrained} />}
+          {tab === 'retrained' && !retrained && retrainJob.running && (
+            <section className="panel" data-testid="retrained-panel">
+              <h2>Переобучение выполняется</h2>
+              <p className="muted">{retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}:
+                {' '}{retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}</p>
+              <p>Первые 200 тиражей используются для обучения. Каждый следующий проверяется по всем методам.</p>
+            </section>
+          )}
+          {tab === 'retrained' && !retrained && !retrainJob.running && (retrainJob.error || retrainJob.job?.status === 'error') && (
+            <section className="panel error" data-testid="retrained-panel">{retrainJob.error ?? retrainJob.job?.error}</section>
+          )}
           {tab === 'journal' && <JournalPanel info={info} />}
           {tab === 'stats' && <StatsView slug={info.slug} />}
           {tab === 'odds' && <OddsPanel slug={info.slug} />}

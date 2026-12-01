@@ -6,14 +6,14 @@ export const SOURCES: Record<string, string> = {
   analysis_best: 'Лучший метод анализа',
   analysis_consensus: 'Консенсус методов',
   chaos: 'Порядок из хаоса',
-  godmode: 'Режим Бога',
+  godmode: 'Переобучаемый режим',
   golden: 'Золотая середина',
   final: 'Финальное предсказание',
   least: 'Наименее вероятные',
   // версия 2 (python/lottery/v2.py): веса моделей по результату на последних тиражах
   final_v2: 'Финальное предсказание v2',
   consensus_v2: 'Консенсус v2',
-  godmode_v2: 'Режим Бога v2',
+  godmode_v2: 'Переобучаемый режим v2',
   least_v2: 'Наименее вероятные v2',
 }
 
