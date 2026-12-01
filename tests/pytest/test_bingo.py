@@ -114,6 +114,13 @@ def test_variable_draw_model_features_do_not_look_ahead(data_dir):
         return x
 
     x = matrix(draws)
+    features = Features(x, spec.count)
+    for t in (1, 50, 250):
+        sizes = x[:t].sum(axis=1)
+        expected_pair = sizes @ (sizes - 1) / max(float(sizes.sum()) * (spec.size - 1), 1e-12)
+        assert np.isclose(features.p_pair_t[t, 0], expected_pair)
+        recent = x[max(0, t - 10):t].sum()
+        assert np.isclose(features.window_p(10)[t, 0], recent / max(min(t, 10), 1) / spec.size)
     changed_draws = bingo_draws(150, seed=82, ordered=False)
     x_changed = x.copy()
     x_changed[250:] = matrix(changed_draws[:150])
