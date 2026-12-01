@@ -198,10 +198,8 @@ export function GameView({ info }: { info: Info }) {
             </details>
           </div>
 
-          {tab === 'overview' && <NextDrawCard slug={info.slug} stamp={analysis?.generated_at} onAnalyzed={loadAnalysis} />}
-          {tab === 'overview' && <CoverageCheck slug={info.slug} />}
           {tab === 'overview' && (
-            <div className="run-bar overview-actions" data-testid="overview-actions">
+            <div className="run-bar overview-actions" data-testid="full-retraining-control">
               <DigitalTheoryCheck slug={info.slug} />
               <button className="btn" onClick={() => { setRetrained(null); setTab('retrained'); void retrainJob.start() }} disabled={retrainJob.running || info.draws < 260} data-testid="run-full-retraining">{retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}</button>
               <button className="btn" onClick={() => job.start()} disabled={job.running} data-testid="run-analysis">{job.running ? 'Идёт анализ…' : analysis ? 'Пересчитать анализ' : 'Запустить анализ'}</button>
@@ -217,6 +215,9 @@ export function GameView({ info }: { info: Info }) {
               {job.error && <span className="error">{job.error}</span>}
             </div>
           )}
+          {tab === 'overview' && <NextDrawCard slug={info.slug} stamp={analysis?.generated_at} onAnalyzed={loadAnalysis} />}
+          {tab === 'overview' && <CoverageCheck slug={info.slug} />}
+
 
           {(tab === 'methods' || tab === 'chaos') && (
             <div className="run-bar">
