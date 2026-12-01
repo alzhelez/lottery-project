@@ -93,10 +93,6 @@ def run_full_retraining(data, progress=None) -> dict:
         before_by_key[item["key"]] = {"n": item.get("all", {}).get("n", 0),
             "mean_hits": item.get("all", {}).get("mean_hits"),
             "excess_pct": item.get("all", {}).get("excess_pct")}
-    for item in (before_analysis.get("least") or {}).get("methods", []):
-        before_by_key[item["key"]] = {"n": item.get("selection", {}).get("n", 0),
-            "mean_hits": item.get("selection", {}).get("mean_hits"),
-            "excess_pct": item.get("selection", {}).get("deficit_pct")}
 
     for key, picks in method_picks.items():
         model = model_info.get(key, {})
