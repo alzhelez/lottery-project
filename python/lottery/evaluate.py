@@ -98,7 +98,7 @@ class Evaluator:
 
     def __init__(self, data: GameData):
         self.data = data
-        self.features = [Features(x, s.count) for x, s in zip(data.matrices, data.fmt.blocks)]
+        self.features = [Features(x, s.count, prior_p=(1.0 / s.size if s.variable else s.count / s.size))\n                        for x, s in zip(data.matrices, data.fmt.blocks)]
         self.mean0, self.var0 = baseline(data)
         # порядок выпадения (если архив его хранит) — для метода «позиции выпадения»
         try:
