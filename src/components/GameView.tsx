@@ -167,7 +167,7 @@ export function GameView({ info }: { info: Info }) {
               <div className="hidden-tab-menu">
                 {TABS.filter((t) => !['overview', 'methods', 'journal', 'retrained'].includes(t.id)).map((t) => (
                   <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
-                    onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
+                    onClick={(event) => { setTab(t.id); event.currentTarget.closest('details')?.removeAttribute('open') }} data-testid={`tab-${t.id}`}>{t.label}</button>
                 ))}
               </div>
             </details>
