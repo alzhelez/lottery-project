@@ -28,7 +28,7 @@ const METHODS: Record<string, { source: string; title: string }> = {
   'НВ2': { source: 'least_v2', title: 'Наименее вероятные v2' },
 }
 
-const EXAMPLE = 'Ряд\tПрогноз\nФП\t1010/0000\nЛМА\t1010/0001\nКМ\t0000/0010\nПиХ\t0100/0000\nРБ\t1010/0000\nЗС\t1100/0010\nНВ\t0010/1000\nФП2\t1000/0000\nКМ2\t1000/0000\nРБ2\t1000/0000\nНВ2\t0100/0000'
+const EXAMPLE = 'ФП\t1010/0000\nЛМА\t1010/0001\nКМ\t0000/0010\nПиХ\t0100/0000\nРБ\t1010/0000\nЗС\t1100/0010\nНВ\t0010/1000\nФП2\t1000/0000\nКМ2\t1000/0000\nРБ2\t1000/0000\nНВ2\t0100/0000'
 
 function parseRows(raw: string): ParsedRow[] {
   const rows: ParsedRow[] = []
@@ -73,7 +73,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
       }
       if (data.least?.numbers) forecasts.set('least', data.least.numbers)
 
-      const counts = new Map<number, number>()
+      const countsByBlock: Array<Map<number, number>> = [new Map(), new Map()]
       const selectedByBlock: number[][] = [[], []]
       const output: ResultRow[] = []
       const missing: string[] = []
