@@ -158,7 +158,7 @@ export function GameView({ info }: { info: Info }) {
           )}
           <ResetPanel slug={info.slug} />
           <div className="tabs" role="tablist">
-            {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id)).map((t) => (
+            {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id) || (t.id === 'retrained' && retrained)).map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
                 onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
             ))}
