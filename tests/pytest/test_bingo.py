@@ -114,7 +114,7 @@ def test_variable_draw_model_features_do_not_look_ahead(data_dir):
         return x
 
     x = matrix(draws)
-    features = Features(x, spec.count)
+    features = Features(x, spec.count, prior_p=1.0 / spec.size)
     for t in (1, 50, 250):
         sizes = x[:t].sum(axis=1)
         expected_pair = sizes @ (sizes - 1) / max(float(sizes.sum()) * (spec.size - 1), 1e-12)
