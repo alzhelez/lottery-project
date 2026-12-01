@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dataDir, PROJECT_ROOT, resultsFile } from './paths'
 
-export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset'
+export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset' | 'retrain'
 export type JobStatus = 'running' | 'done' | 'error' | 'cancelled'
 
 export interface Job {
