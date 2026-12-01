@@ -93,12 +93,16 @@ test('боковая панель: разделы, поиск игр, состо
 
 test('анализ: тесты случайности и сравнение методов', async ({ page }) => {
   test.setTimeout(300_000)
-  // Для проверки таймера задаём будущую дату: моковый архив может содержать уже прошедший тираж.
-  await page.route('**/api/games/4x20/next', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ date: new Date(Date.now() + 60 * 60_000).toISOString() }),
-  }))
+  // Для проверки таймера сохраняем весь ответ API (номер, активность, прогнозы и т. д.),
+  // меняя только дату на будущую: иначе тест сам подменяет ответ неполным объектом.
+  await page.route('**/api/games/4x20/next', async route => {
+    const response = await route.fetch()
+    const payload = await response.json() as Record<string, unknown>
+    await route.fulfill({
+      response,
+      json: { ...payload, date: new Date(Date.now() + 60 * 60_000).toISOString() },
+    })
+  })
   await page.goto('/games/4x20')
   await page.getByTestId('run-analysis').click()
   await expect(page.getByTestId('overview')).toBeVisible({ timeout: 120_000 })
