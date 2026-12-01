@@ -101,6 +101,7 @@ test('анализ: тесты случайности и сравнение ме
   const next = page.getByTestId('next-card')
   await expect(next).toContainText('Ближайший тираж №13896')
   await expect(page.getByTestId('countdown')).toContainText(':')
+  await expect(next.getByTestId('countdown')).toHaveCount(0)
   // активные методы: Ф, К (Б появится после режима Бога); архивные Л, З, Х в карточке не показываются
   await expect(page.getByTestId('next-analysis_consensus')).toContainText('Консенсус методов')
   await expect(page.getByTestId('next-final')).toContainText('Финальное предсказание')
@@ -188,6 +189,9 @@ test('анализ: тесты случайности и сравнение ме
   await expect(page.getByTestId('retrained-methods')).toBeVisible({ timeout: 240_000 })
   await expect(page.getByTestId('retrained-panel')).toContainText('Первые 200 тиражей')
   await expect(page.getByTestId('retrained-methods')).toContainText('Онлайн-логистическая регрессия')
+  await expect(page.getByTestId('retrained-methods')).toContainText('До переобучения')
+  await expect(page.getByTestId('retrained-methods')).toContainText('После переобучения')
+  await expect(page.getByTestId('retrained-methods')).toContainText('Порядок из хаоса')
 })
 
 test('правила игры со stoloto.ru и ожидаемый возврат ближайшего тиража', async ({ page }) => {
