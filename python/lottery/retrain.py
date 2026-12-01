@@ -114,7 +114,8 @@ def run_full_retraining(data, progress=None) -> dict:
         for key in model_by_key
     ]
     baseline_mean = float(mean0.mean())
-    best = rows[0] if rows else None
+    candidates = [row for row in rows if not row["control"]] or rows
+    best = max(candidates, key=lambda row: row["mean_hits"]) if candidates else None
     return {
         "status": "ok",
         "generated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
