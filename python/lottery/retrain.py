@@ -14,6 +14,10 @@ TIMELINE_ROWS = 100
 
 EXTRA_TITLES = {
     "analysis_best": "Переобучаемый режим: лидер по истории",
+    "godmode": "Переобучаемый режим: ансамбль лидеров экспертов",
+    "chaos": "Порядок из хаоса: динамический лидер",
+    "final": "Финальное предсказание",
+    "final_v2": "Финальное предсказание v2",
     "analysis_consensus": "Консенсус методов",
     "least": "Наименее вероятные: пошаговый выбор",
     "least_consensus": "Консенсус наименее вероятных",
@@ -41,6 +45,33 @@ def _numbers(data, picks, t: int) -> list[list[int]]:
 
 def _lower(key: str) -> bool:
     return key == "least" or key == "least_v2" or key.startswith("least_")
+
+
+def _trust_ensemble(data, sources: dict[str, list[np.ndarray]], final_key: str) -> list[np.ndarray] | None:
+    """Потиражный финальный ансамбль: веса источников обновляются только после каждого факта."""
+    if not sources:
+        return None
+    from . import trust
+    from .retro import final_weights
+
+    out = [np.zeros((data.T + 1, spec.count), dtype=np.int64) for spec in data.fmt.blocks]
+    source_hits = {key: _hit_vector(data, picks) for key, picks in sources.items()}
+    mean0, var0 = baseline(data)
+    acc: dict[str, list[float]] = {}
+    blocks = [spec.to_dict() for spec in data.fmt.blocks]
+    for t in range(data.T + 1):
+        by_source = {key: _numbers(data, picks, t) for key, picks in sources.items()}
+        numbers = trust.final_numbers(by_source, blocks, final_weights(acc), final=final_key)
+        if numbers:
+            for b, (values, spec) in enumerate(zip(numbers, data.fmt.blocks)):
+                out[b][t] = np.asarray([int(v) - spec.lo for v in values], dtype=np.int64)
+        if t < data.T:
+            for key, values in source_hits.items():
+                row = acc.setdefault(key, [0.0, 0.0, 0])
+                row[0] += float(values[t] - mean0[t])
+                row[1] += float(var0[t])
+                row[2] += 1
+    return out
 
 
 def run_full_retraining(data, progress=None) -> dict:
@@ -72,8 +103,30 @@ def run_full_retraining(data, progress=None) -> dict:
     full_picks = saved.get("full") or {}
     least_picks = saved.get("least_models") or {}
     method_picks: dict[str, list[np.ndarray]] = {
-        key: picks for key, picks in all_picks.items() if key != "consensus"
+        key: picks for key, picks in all_picks.items() if key not in {"consensus", "leaders_3"}
     }
+    # Архивные «Порядок из хаоса» рассчитываются отдельным пулом и тем же 200-тиражным
+    # walk-forward протоколом; это не ретроспективная подстановка готовых результатов.
+    from .chaos import chaos_models
+    chaos_analysis = evaluate_game(data, models=chaos_models(), keep_picks=True, warmup=WARMUP_DRAWS)
+    if chaos_analysis.get("status") == "ok":
+        chaos_full = (chaos_analysis.get("_picks") or {}).get("full") or {}
+        if chaos_full.get("analysis_best") is not None:
+            method_picks["chaos"] = chaos_full["analysis_best"]
+    # Переобучаемый режим — динамический ансамбль трёх лидеров из расширенного пула экспертов.
+    godmode_picks = full_picks.get("leaders_3") or all_picks.get("leaders_3")
+    if godmode_picks is not None:
+        method_picks["godmode"] = godmode_picks
+    # «Финал» и «Финал v2» строятся по причинным весам доверия: результат тиража
+    # добавляется в веса только после того, как прогноз на этот тираж уже сформирован.
+    final_sources = {key: full_picks[key] for key in ("analysis_consensus", "godmode", "least")
+                     if full_picks.get(key) is not None}
+    if final_sources:
+        method_picks["final"] = _trust_ensemble(data, final_sources, "final")
+    final_v2_sources = {key: full_picks[key] for key in ("consensus_v2", "godmode_v2", "least_v2")
+                        if full_picks.get(key) is not None}
+    if final_v2_sources:
+        method_picks["final_v2"] = _trust_ensemble(data, final_v2_sources, "final_v2")
     for key, picks in full_picks.items():
         if picks is not None:
             method_picks[key] = picks
