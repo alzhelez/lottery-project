@@ -408,6 +408,7 @@ test('автоанализ тиражей, «Пересчитать предск
 
 test('шансы: точные вероятности и возврат по введённым призам', async ({ page }) => {
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('jackpot-odds')).toHaveText('1 из 23 474 025')
   await page.getByTestId('ticket-price').fill('150')
@@ -417,6 +418,7 @@ test('шансы: точные вероятности и возврат по в�
   await expect(page.getByTestId('return')).not.toHaveText('—')
   await page.getByTestId('save-prizes').click()
   await page.reload()
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('prize-4+4')).toHaveValue('10000000')
 
@@ -427,6 +429,7 @@ test('шансы: точные вероятности и возврат по в�
 
 test('билеты: непопулярные комбинации и проверка своей', async ({ page }) => {
   await page.goto('/games/6x45plus')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-tickets').click()
   await page.getByTestId('ticket-count').fill('3')
   await page.getByTestId('generate').click()
@@ -450,6 +453,7 @@ test('мои билеты: внесение, сверка с тиражом и �
 
   // на странице игры — вкладка «Мои билеты»: билет на два ближайших тиража
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-mine').click()
   await expect(page.getByTestId('mt-row')).toHaveCount(1)
   await page.getByTestId('mt-numbers').fill('3, 11, 17, 20 | 2, 9, 14, 19')
@@ -498,6 +502,7 @@ test('режим Бога, запущенный из консоли, виден 
   try {
     await expect.poll(() => fs.existsSync(lock), { timeout: 30_000 }).toBe(true)
     await page.goto('/games/4x20')
+    await page.getByTestId('tab-hidden').click()
     await page.getByTestId('tab-god').click()
     await expect(page.getByTestId('god-progress')).toContainText('Запущено вне приложения', { timeout: 30_000 })
     await expect(page.getByTestId('god-result')).toContainText('Завершено', { timeout: 180_000 })
@@ -519,6 +524,7 @@ test('всеобъемлющий режим Бога: все игры по оч�
   await page.getByRole('button', { name: /Не вошли/ }).click()
   await expect(page.getByTestId('godmode-all')).toContainText('Топ-3: тиражей 600')
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-god').click()
   await expect(page.getByTestId('god-result')).toContainText('Стратегия «Лидер за всю историю»')
 })
