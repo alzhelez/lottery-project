@@ -50,7 +50,7 @@ export function RetrainedPanel({ result }: { result: RetrainedResult }) {
           <tbody>
             {methods.map((m) => (
               <tr key={m.key} className={m.key === result.best ? 'best' : m.control ? 'control' : ''}>
-                <td>{m.title}{m.key === result.best && <span className="sub"> лучший по среднему результату</span>}</td>
+                <td>{m.title}{m.key === result.best && <span className="sub"> лучший отрыв от случайного</span>}</td>
                 <td className="r num">{nf.format(m.n)}</td>
                 <td className="r num">{num(m.mean_hits, 3)}</td>
                 <td className="r num"><span className="sub">{m.direction === 'lower' ? 'реже' : 'чаще'}</span> {pct(m.excess_pct)}</td>
