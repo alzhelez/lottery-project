@@ -107,7 +107,7 @@ test('анализ: тесты случайности и сравнение ме
   await page.getByTestId('digital-theory-open').click()
   await page.getByRole('button', { name: 'Вставить пример' }).click()
   await expect(page.getByTestId('digital-theory-input')).toHaveValue(/^ФП/)
-  await expect(page.getByTestId('digital-theory-input')).not.toHaveValue(/Ряд\\s+Прогноз/)
+  await expect(page.getByTestId('digital-theory-input')).not.toHaveValue(/Ряд\s+Прогноз/)
   await page.getByTestId('digital-theory-input').fill('ФП\t1000/1000\nКМ\t1000/1000')
   await page.getByTestId('digital-theory-process').click()
   const theory = page.getByTestId('digital-theory-results')
