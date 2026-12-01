@@ -190,6 +190,7 @@ test('анализ: тесты случайности и сравнение ме
 
 test('правила игры со stoloto.ru и ожидаемый возврат ближайшего тиража', async ({ page }) => {
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-rules').click()
   const rules = page.getByTestId('rules')
   await expect(rules).toContainText('10:00 (лототрон)')
