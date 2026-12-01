@@ -167,6 +167,8 @@ test('анализ: тесты случайности и сравнение ме
   // порядок из хаоса: лототрон и ГСЧ — отдельные наборы тиражей
   await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-chaos').click()
+  // Выбор вкладки в меню «Скрытое» должен автоматически закрыть меню.
+  await expect(page.locator('.hidden-tabs[open]')).toHaveCount(0)
   await expect(page.getByTestId('chaos-conclusion')).toContainText('Лототрон (600 тиражей)')
   await expect(page.getByTestId('chaos-conclusion')).toContainText('ГСЧ (899 тиражей)')
   await expect(page.getByTestId('chaos-prediction')).toContainText('Прогноз на тираж №13896')
