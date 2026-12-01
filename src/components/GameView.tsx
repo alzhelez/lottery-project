@@ -158,7 +158,7 @@ export function GameView({ info }: { info: Info }) {
           )}
           <ResetPanel slug={info.slug} />
           <div className="tabs" role="tablist">
-            {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id) || (t.id === 'retrained' && retrained)).map((t) => (
+            {TABS.filter((t) => ['overview', 'methods', 'journal'].includes(t.id) || (t.id === 'retrained' && (retrained || retrainJob.running || retrainJob.job?.status === 'error'))).map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
                 onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
             ))}
@@ -178,7 +178,7 @@ export function GameView({ info }: { info: Info }) {
           {tab === 'overview' && <CoverageCheck slug={info.slug} />}
           {tab === 'overview' && (
             <div className="run-bar" data-testid="full-retraining-control">
-              <button className="btn" onClick={() => retrainJob.start()} disabled={retrainJob.running || info.draws < 260}
+              <button className="btn" onClick={() => { setRetrained(null); setTab('retrained'); void retrainJob.start() }} disabled={retrainJob.running || info.draws < 260}
                 data-testid="run-full-retraining">
                 {retrainJob.running ? 'Переобучение…' : 'Полное переобучение'}
               </button>
@@ -222,6 +222,17 @@ export function GameView({ info }: { info: Info }) {
           {tab === 'chaos' && <ChaosPanel slug={info.slug} chaos={analysis?.chaos} loaded={loaded} onDone={loadAnalysis} />}
           {tab === 'god' && <GodModePanel info={info} />}
           {tab === 'retrained' && retrained && <RetrainedPanel result={retrained} />}
+          {tab === 'retrained' && !retrained && retrainJob.running && (
+            <section className="panel" data-testid="retrained-panel">
+              <h2>Переобучение выполняется</h2>
+              <p className="muted">{retrainJob.job?.progress?.model ?? retrainJob.job?.progress?.stage ?? 'Подготовка'}:
+                {' '}{retrainJob.job?.progress?.done ?? 0} из {retrainJob.job?.progress?.total ?? '…'}</p>
+              <p>Первые 200 тиражей используются для обучения. Каждый следующий проверяется по всем методам.</p>
+            </section>
+          )}
+          {tab === 'retrained' && !retrained && !retrainJob.running && (retrainJob.error || retrainJob.job?.status === 'error') && (
+            <section className="panel error" data-testid="retrained-panel">{retrainJob.error ?? retrainJob.job?.error}</section>
+          )}
           {tab === 'journal' && <JournalPanel info={info} />}
           {tab === 'stats' && <StatsView slug={info.slug} />}
           {tab === 'odds' && <OddsPanel slug={info.slug} />}
