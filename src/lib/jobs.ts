@@ -124,6 +124,8 @@ function argsFor(kind: JobKind, game: string | null, params: Record<string, unkn
       return ['scan']
     case 'analyze':
       return ['analyze', '--game', game!]
+    case 'retrain':
+      return ['retrain', '--game', game!]
     case 'godmode':
       return ['godmode', '--game', game!, '--budget', String(params.budget ?? 480), ...(params.resume ? ['--resume'] : [])]
     case 'auto':
