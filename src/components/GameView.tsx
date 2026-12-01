@@ -71,7 +71,7 @@ export function GameView({ info }: { info: Info }) {
       const r = await fetch(`/api/games/${info.slug}/results?kind=retrained`, { cache: 'no-store' })
       if (r.ok) {
         const d = await r.json()
-        if (d.result) setRetrained(d.result)
+        setRetrained(d.result ?? null)
       }
     } catch { /* сервер перезапускается */ }
   }, [info.slug])
@@ -169,10 +169,6 @@ export function GameView({ info }: { info: Info }) {
                   <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'}
                     onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>{t.label}</button>
                 ))}
-                {retrained && (
-                  <button role="tab" aria-selected={tab === 'retrained'} className={tab === 'retrained' ? 'tab on' : 'tab'}
-                    onClick={() => setTab('retrained')} data-testid="tab-retrained">Переобучённый</button>
-                )}
               </div>
             </details>
           </div>
