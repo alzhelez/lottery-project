@@ -87,7 +87,11 @@ def run_full_retraining(data, progress=None) -> dict:
 
     # Базовая версия и расширенный пул считаются на одном и том же OOS-отрезке:
     # первые 200 тиражей — единственный начальный обучающий префикс.
+    if progress:
+        progress({"stage": "baseline", "done": 0, "total": 1, "model": "Базовый набор методов"})
     before_analysis = evaluate_game(data, keep_picks=False, warmup=WARMUP_DRAWS)
+    if progress:
+        progress({"stage": "baseline", "done": 1, "total": 1, "model": "Базовый набор готов"})
     from .chaos import chaos_models
     extended = standard_models() + expert_grid(1) + [m for m in chaos_models() if not m.control]
     # Ключи совпадающих стандартных/экспертных моделей объединяем, чтобы один метод
@@ -108,7 +112,8 @@ def run_full_retraining(data, progress=None) -> dict:
     # Архивные «Порядок из хаоса» рассчитываются отдельным пулом и тем же 200-тиражным
     # walk-forward протоколом; это не ретроспективная подстановка готовых результатов.
     from .chaos import chaos_models
-    chaos_analysis = evaluate_game(data, models=chaos_models(), keep_picks=True, warmup=WARMUP_DRAWS)
+    chaos_progress = (lambda p: progress({**p, "stage": "chaos", "model": "Архив: " + str(p.get("model", ""))})) if progress else None
+    chaos_analysis = evaluate_game(data, progress=chaos_progress, models=chaos_models(), keep_picks=True, warmup=WARMUP_DRAWS)
     if chaos_analysis.get("status") == "ok":
         chaos_full = (chaos_analysis.get("_picks") or {}).get("full") or {}
         if chaos_full.get("analysis_best") is not None:
