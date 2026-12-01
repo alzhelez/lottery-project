@@ -201,6 +201,7 @@ test('правила игры со stoloto.ru и ожидаемый возвра
   await expect(page.getByTestId('rules-table')).toContainText('4 + 3')
   await expect(page.getByTestId('rules-superprize')).toContainText('300 000 000 ₽')
   await expect(page.getByTestId('rules-return')).toHaveText(/\d,\d+/)
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-odds').click()
   await expect(page.getByTestId('next-draw-return')).toContainText('Ближайший тираж №13896')
 })
@@ -347,6 +348,7 @@ test('статистика: анализ за период, доверие к м
 
   // та же статистика — вкладкой на странице игры: блок этой игры сразу раскрыт
   await page.goto('/games/4x20')
+  await page.getByTestId('tab-hidden').click()
   await page.getByTestId('tab-stats').click()
   const tab = page.getByTestId('stats-tab')
   await expect(tab.getByTestId('stats-game')).toHaveCount(1)
