@@ -77,7 +77,7 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
             cursor += 1
         for row in ROWS:
             actual = validate_value(event.rows.get(row))
-            if actual is None:
+            if actual is None or row in event.restored_rows:
                 continue
             features, predictions = _feature_predictions(
                 prior, event.draw_no, event.installation,
@@ -122,6 +122,11 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
         "first_no": eligible[0].draw_no if eligible else None,
         "last_no": eligible[-1].draw_no if eligible else None,
         "draws": total,
+        "restored_cells": sum(len(event.restored_rows) for event in eligible),
+        "unresolved_cells": sum(
+            validate_value(event.rows.get(row)) is None
+            for event in eligible for row in ROWS
+        ),
         "rows": fitted,
         "calibration": calibration[-5000:],
     }
