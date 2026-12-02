@@ -244,11 +244,13 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
     candidates = []
     transitions = [item for item in _adjacent_transitions(history, row, installation)
                    if item[0].draw_no < current_event.draw_no and item[2].draw_no <= current_event.draw_no]
+    own_positions = {event.draw_no: i for i, (event, _) in enumerate(own)}
     for prev_event, prev_value, target_event, target_value in transitions[-search_window:]:
         d1 = hamming(current_value, prev_value) / 8
         activity_now = ones(current_value) + (ones(own[-2][1]) if len(own) > 1 else 0)
-        earlier = _events(history[:history.index(prev_event) + 1], row, installation)
-        activity_old = ones(prev_value) + (ones(earlier[-2][1]) if len(earlier) > 1 else 0)
+        position = own_positions.get(prev_event.draw_no, -1)
+        previous_value = own[position - 1][1] if position > 0 else None
+        activity_old = ones(prev_value) + (ones(previous_value) if previous_value is not None else 0)
         d2 = abs(activity_now - activity_old) / 16
         peer_distances = []
         for peer in ROWS:
