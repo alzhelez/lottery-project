@@ -6,12 +6,12 @@ actual mask is added only after its feature vector has been recorded.
 from __future__ import annotations
 
 from collections import defaultdict
-from math import exp
+from math import exp, prod
 from typing import Callable, Mapping, Sequence
 
 from .binary_analysis import (
     BITS, ROWS, DrawEvent, ModelPrediction, hypothesis_5, hypothesis_7,
-    hypothesis_10, hypothesis_12, hypothesis_14, validate_value,
+    hypothesis_10, hypothesis_12, hypothesis_14, validate_value, _limit_zeros,
 )
 
 MODEL_VERSION = 1
@@ -159,10 +159,14 @@ def predict_meta(history: Sequence[DrawEvent], target_draw: int, installation: s
     """Predict target masks using a previously trained, strictly historical model."""
     if model.get("version") != MODEL_VERSION:
         raise ValueError("Unsupported or missing meta-model version")
-    output = {}
-    calibration = model.get("calibration") or []
+    raw_meta: dict[str, ModelPrediction] = {}
+    raw_base: dict[str, dict[str, ModelPrediction]] = {key: {} for key in BASE_MODELS}
     for row in row_names:
-        features, base = _feature_predictions(history, target_draw, installation, calibration, row)
+        features, base = _feature_predictions(
+            history, target_draw, installation, model.get("calibration") or [], row
+        )
+        for key in BASE_MODELS:
+            raw_base[key][row] = base[key]
         row_model = (model.get("rows") or {}).get(row) or {}
         per_bit = row_model.get("models") or {}
         if all(per_bit.get(str(bit)) for bit in range(BITS)):
@@ -179,18 +183,50 @@ def predict_meta(history: Sequence[DrawEvent], target_draw: int, installation: s
             bits, probs, diagnostics = _nearest_fallback(
                 features, row_model.get("examples") or []
             )
+        raw_meta[row] = ModelPrediction(
+            bits, probs, prod(1.0 - float(p) for p in probs), diagnostics
+        )
+
+    final_meta = {
+        row: ModelPrediction(pred.bits, list(pred.bit_probabilities),
+                             pred.zero_probability, dict(pred.diagnostics))
+        for row, pred in raw_meta.items()
+    }
+    meta_limiter = _limit_zeros(final_meta)
+    base_final = {}
+    base_limiters = {}
+    for key, predictions in raw_base.items():
+        clones = {
+            row: ModelPrediction(pred.bits, list(pred.bit_probabilities),
+                                 pred.zero_probability, dict(pred.diagnostics))
+            for row, pred in predictions.items()
+        }
+        base_limiters[key] = _limit_zeros(clones)
+        base_final[key] = clones
+
+    output = {}
+    for row in row_names:
+        raw = raw_meta[row]
+        final = final_meta[row]
         output[row] = {
-            "bits": bits,
-            "formatted": bits[:4] + "/" + bits[4:],
-            "bit_probabilities": probs,
-            "diagnostics": diagnostics,
+            "raw_bits": raw.bits,
+            "bits": final.bits,
+            "formatted": final.bits[:4] + "/" + final.bits[4:],
+            "bit_probabilities": final.bit_probabilities,
+            "diagnostics": {**final.diagnostics,
+                            "zero_limiter_applied": final.bits != raw.bits},
             "base_predictions": {
                 key: {
-                    "bits": prediction.bits,
-                    "formatted": prediction.bits[:4] + "/" + prediction.bits[4:],
-                    "probabilities": prediction.bit_probabilities,
+                    "raw_bits": raw_base[key][row].bits,
+                    "bits": base_final[key][row].bits,
+                    "formatted": (base_final[key][row].bits[:4] + "/" +
+                                  base_final[key][row].bits[4:]),
+                    "probabilities": base_final[key][row].bit_probabilities,
+                    "diagnostics": {**base_final[key][row].diagnostics,
+                                    "zero_limiter_applied":
+                                        base_final[key][row].bits != raw_base[key][row].bits},
                 }
-                for key, prediction in base.items()
+                for key in BASE_MODELS
             },
         }
     return {
@@ -198,4 +234,5 @@ def predict_meta(history: Sequence[DrawEvent], target_draw: int, installation: s
         "installation": installation,
         "model_version": MODEL_VERSION,
         "rows": output,
+        "zero_limiter": {"meta": meta_limiter, "hypotheses": base_limiters},
     }
