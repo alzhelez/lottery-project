@@ -1834,8 +1834,8 @@ def cmd_binary_train(args) -> None:
     if not history:
         raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
     events = events_from_history(history)
-    if not events:
-        raise SystemExit("В истории нет совместимых цифровых прогнозов.")
+    if not events or not any(value is not None for event in events for value in event.rows.values()):
+        raise SystemExit("Нет совместимых прогнозов формата 4/4. Бинарный анализ требует два блока по четыре числа.")
     start_no = args.start_no or (min(event.draw_no for event in events) if args.all_archive else 14689)
     if args.all_archive:
         start_no = min(event.draw_no for event in events)
