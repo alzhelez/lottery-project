@@ -68,8 +68,12 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
     eligible = [event for event in ordered if event.draw_no >= start_no
                 and event.installation in ("U1", "U2")]
     total = len(eligible)
+    prior: list[DrawEvent] = []
+    cursor = 0
     for index, event in enumerate(eligible):
-        prior = [item for item in ordered if item.draw_no < event.draw_no]
+        while cursor < len(ordered) and ordered[cursor].draw_no < event.draw_no:
+            prior.append(ordered[cursor])
+            cursor += 1
         for row in ROWS:
             actual = validate_value(event.rows.get(row))
             if actual is None:
