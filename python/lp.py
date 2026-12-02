@@ -1839,10 +1839,10 @@ def cmd_binary_train(args) -> None:
     start_no = args.start_no or (min(event.draw_no for event in events) if args.all_archive else 14689)
     if args.all_archive:
         start_no = min(event.draw_no for event in events)
-    if not any(event.draw_no >= start_no and event.installation in ("U1", "U2") for event in events):
+    if not any(event.draw_no >= start_no for event in events):
         raise SystemExit(f"Нет данных для обучения с тиража №{start_no}.")
     emit({"type": "progress", "stage": "binary_walk_forward", "done": 0,
-          "total": sum(event.draw_no >= start_no and event.installation in ("U1", "U2") for event in events),
+          "total": sum(event.draw_no >= start_no for event in events),
           "note": f"Обучение с тиража №{start_no}"})
     model = train_walk_forward(
         events, start_no=start_no,
@@ -1856,9 +1856,10 @@ def cmd_binary_train(args) -> None:
     emit({"type": "result", "binary_model": {
         "path": str(target), "start_no": model["start_no"], "last_no": model["last_no"],
         "draws": model["draws"], "trained_at": model["trained_at"],
-        "rows": {row: {"samples": item["samples"],
-                       "trained_bits": sum(v is not None for v in item["models"].values())}
-                 for row, item in model["rows"].items()},
+        "rows": {row: {installation: {"samples": item["samples"],
+                                  "trained_bits": sum(v is not None for v in item["models"].values())}
+                       for installation, item in installations.items()}
+                 for row, installations in model["rows"].items()},
     }})
     say(f"Бинарная метамодель обучена: {model['draws']} тиражей, №{model['start_no']}–{model['last_no']}.")
 
