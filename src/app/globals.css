@@ -385,5 +385,5 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .digital-mask-empty { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; color: var(--muted); font-weight: 600; }
 
 /* Совокупное угадывание в журнале: мягкая подсветка без изменения статуса прогноза. */
-.journal-entries .collective-hit { background: var(--tint-accent); }
+tr.collective-hit { background: var(--tint-accent); }
 tr.collective-hit > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
