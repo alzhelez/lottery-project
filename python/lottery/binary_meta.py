@@ -132,6 +132,124 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
     }
 
 
+
+def update_walk_forward(existing_model: Mapping, events: Sequence[DrawEvent],
+                        progress: Callable[[int, int], None] | None = None) -> dict:
+    """Append only unseen draws to a trained model, preserving causal ordering.
+
+    Existing examples and calibration records are reused. New features for draw N
+    are generated only from events with draw_no < N; restored masks are never
+    admitted as target labels. Logistic models are refit on the retained recent
+    examples after the new observations have been appended.
+    """
+    if existing_model.get("version") != MODEL_VERSION:
+        raise ValueError("Unsupported or missing meta-model version")
+    last_no = existing_model.get("last_no")
+    if not isinstance(last_no, int):
+        raise ValueError("The saved meta-model has no valid last_no checkpoint")
+
+    ordered = sorted(events, key=lambda event: event.draw_no)
+    new_events = [event for event in ordered if event.draw_no > last_no]
+    if not new_events:
+        raise ValueError(f"No new draws after model checkpoint №{last_no}")
+
+    # JSON-compatible model payload: copy before mutation so callers retain the
+    # original checkpoint if training fails partway through.
+    import copy
+    model = copy.deepcopy(dict(existing_model))
+    rows_model = model.setdefault("rows", {})
+    samples: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    sample_counts: dict[tuple[str, str], int] = defaultdict(int)
+    for row, installations in rows_model.items():
+        for installation, item in installations.items():
+            key = (row, installation)
+            samples[key] = list(item.get("examples") or [])
+            sample_counts[key] = int(item.get("samples", len(samples[key])))
+
+    calibration = list(model.get("calibration") or [])
+    calibration_by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for record in calibration:
+        key = (str(record.get("row")), str(record.get("installation")))
+        calibration_by_key[key].append(record)
+
+    prior = [event for event in ordered if event.draw_no <= last_no]
+    cursor = len(prior)
+    total = len(new_events)
+    for index, event in enumerate(new_events):
+        while cursor < len(ordered) and ordered[cursor].draw_no < event.draw_no:
+            prior.append(ordered[cursor])
+            cursor += 1
+        for row in ROWS:
+            actual = validate_value(event.rows.get(row))
+            if actual is None or row in event.restored_rows:
+                continue
+            key = (row, event.installation)
+            features, predictions = _feature_predictions(
+                prior, event.draw_no, event.installation,
+                calibration_by_key[key], row
+            )
+            sample = {
+                "draw_no": event.draw_no,
+                "installation": event.installation,
+                "features": features,
+                "actual": actual,
+            }
+            samples[key].append(sample)
+            sample_counts[key] += 1
+            record = {
+                "draw_no": event.draw_no,
+                "row": row,
+                "installation": event.installation,
+                "actual": actual,
+                "probabilities": {
+                    key_name: list(predictions[key_name].bit_probabilities)
+                    for key_name in CALIBRATION_MODELS
+                },
+            }
+            calibration.append(record)
+            calibration_by_key[key].append(record)
+
+        # The current event becomes available only after every row's features
+        # and labels for this draw have been recorded.
+        prior.append(event)
+        if progress and (index == total - 1 or (index + 1) % 10 == 0):
+            progress(index + 1, total)
+
+    installations = sorted({
+        event.installation for event in ordered
+        if event.draw_no >= int(model.get("start_no", 1))
+    })
+    for row in ROWS:
+        row_models = rows_model.setdefault(row, {})
+        for installation in installations:
+            key = (row, installation)
+            if sample_counts[key] == 0 and not samples[key]:
+                continue
+            row_samples = samples[key][-5000:]
+            row_models[installation] = {
+                "samples": sample_counts[key],
+                "models": {
+                    str(bit): _fit_logistic(row_samples, bit)
+                    for bit in range(BITS)
+                },
+                "examples": row_samples,
+            }
+
+    model.update({
+        "last_no": new_events[-1].draw_no,
+        "draws": int(model.get("draws", 0)) + len(new_events),
+        "restored_cells": int(model.get("restored_cells", 0)) +
+                          sum(len(event.restored_rows) for event in new_events),
+        "unresolved_cells": int(model.get("unresolved_cells", 0)) +
+                            sum(validate_value(event.rows.get(row)) is None
+                                for event in new_events for row in ROWS),
+        "rows": rows_model,
+        "calibration": calibration[-5000:],
+        "update_count": int(model.get("update_count", 0)) + 1,
+    })
+    return model
+
+
 def _sigmoid(value: float) -> float:
     if value >= 0:
         z = exp(-value)
