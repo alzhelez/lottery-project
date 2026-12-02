@@ -1825,7 +1825,7 @@ def cmd_info(args) -> None:
 def cmd_binary_train(args) -> None:
     """Обучить бинарную метамодель на строго walk-forward истории прогнозов."""
     from lottery.binary_analysis import events_from_history, restore_missing_events
-    from lottery.binary_meta import train_walk_forward
+    from lottery.binary_meta import train_walk_forward, update_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
     from lottery.history import load as load_history
@@ -1844,11 +1844,16 @@ def cmd_binary_train(args) -> None:
     emit({"type": "progress", "stage": "binary_walk_forward", "done": 0,
           "total": sum(event.draw_no >= start_no for event in events),
           "note": f"Обучение с тиража №{start_no}"})
-    model = train_walk_forward(
-        events, start_no=start_no,
-        progress=lambda done, total: emit({"type": "progress", "stage": "binary_walk_forward",
-                                           "done": done, "total": total}),
-    )
+    progress = lambda done, total: emit({"type": "progress", "stage": "binary_incremental" if args.incremental else "binary_walk_forward",
+                                              "done": done, "total": total})
+    if args.incremental:
+        try:
+            existing_model = json.loads((results_dir(args.game) / "binary_meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise SystemExit("Сначала выполните полное обучение ИИ — сохранённая модель не найдена.")
+        model = update_walk_forward(existing_model, events, progress=progress)
+    else:
+        model = train_walk_forward(events, start_no=start_no, progress=progress)
     model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
                   "history_last_no": max(event.draw_no for event in events)})
     target = results_dir(args.game) / "binary_meta.json"
@@ -1919,6 +1924,7 @@ def main() -> None:
     p.add_argument("--game", required=True)
     p.add_argument("--start-no", type=int, help="начальный номер тиража (по умолчанию 14689)")
     p.add_argument("--all-archive", action="store_true", help="обучать на всём архиве, включая старый период")
+    p.add_argument("--incremental", action="store_true", help="добавить только новые тиражи к сохранённой модели")
     p = sub.add_parser("binary-predict", help="прогноз бинарных масок на следующий тираж")
     p.add_argument("--game", required=True)
     p.add_argument("--draw-no", type=int, help="номер будущего тиража")
