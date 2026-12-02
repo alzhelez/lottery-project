@@ -236,33 +236,33 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
 def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
                  window: int = 1000, min_samples: int = 20) -> ModelPrediction:
     """Cross-row bit synchronization with activity buckets and H10 fallback."""
-    events = [e for e in history if e.installation == installation][-window:]
+    transitions = _adjacent_transitions(history, row, installation)[-window:]
+    own_history = _events(history, row, installation)
+    current_event = own_history[-1][0] if own_history else None
     probs, bits, supports = [], [], []
     for bit in range(BITS):
         samples = []
-        for event in events:
-            target = validate_value(event.rows.get(row))
-            if target is None:
-                continue
-            peers = [validate_value(event.rows.get(peer)) for peer in ROWS if peer != row]
-            peers = [v for v in peers if v is not None]
+        for before, own_before, _after, own_after in transitions:
+            peers = [validate_value(before.rows.get(peer)) for peer in ROWS if peer != row]
+            peers = [value for value in peers if value is not None]
             if len(peers) < 5:
                 continue
-            activity = sum(v[bit] == "1" for v in peers)
+            activity = sum(value[bit] == "1" for value in peers)
             bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
-            samples.append((bucket, target[bit]))
-        current_event = next((e for e in reversed(history) if e.installation == installation), None)
+            samples.append((own_before[bit], bucket, own_after[bit]))
         current_peers = ([validate_value(current_event.rows.get(peer)) for peer in ROWS if peer != row]
                          if current_event else [])
-        current_peers = [v for v in current_peers if v is not None]
-        if len(current_peers) < 5:
+        current_peers = [value for value in current_peers if value is not None]
+        if len(current_peers) < 5 or current_event is None:
             fallback = hypothesis_10(history, row, installation, window)
             return _prediction(fallback.bits, fallback.bit_probabilities,
                                fallback_used=True, reason="insufficient current peer rows",
                                support_counts=supports)
-        activity = sum(v[bit] == "1" for v in current_peers)
+        current_own = own_history[-1][1][bit]
+        activity = sum(value[bit] == "1" for value in current_peers)
         bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
-        matching = [y for b, y in samples if b == bucket]
+        matching = [target for own_bit, peer_bucket, target in samples
+                    if own_bit == current_own and peer_bucket == bucket]
         if len(matching) < min_samples:
             fallback = hypothesis_10(history, row, installation, window)
             return _prediction(fallback.bits, fallback.bit_probabilities,
