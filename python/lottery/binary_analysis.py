@@ -29,6 +29,56 @@ def installation_for(draw_no: int, start_no: int = INSTALLATION_START) -> str:
     return INSTALLATION_CYCLE[(draw_no - start_no) % len(INSTALLATION_CYCLE)]
 
 
+def encode_hit_mask(numbers: str, actual: str) -> str | None:
+    """Encode historical picks as hit/miss bits; supports exactly two four-number blocks."""
+    predicted = numbers.split("|")
+    drawn = actual.split("|")
+    if len(predicted) != 2 or len(drawn) != 2:
+        return None
+    blocks = []
+    for picks, results in zip(predicted, drawn):
+        values = [int(value) for value in picks.split(",") if value]
+        actual_values = {int(value) for value in results.split(",") if value}
+        if len(values) != 4 or len(set(values)) != 4:
+            return None
+        blocks.append("".join("1" if value in actual_values else "0"
+                              for value in sorted(values)))
+    return "".join(blocks)
+
+
+def events_from_history(payload: Mapping) -> list["DrawEvent"]:
+    """Convert data/history/<game>.json to causal eight-bit events.
+
+    Each source row is the hit/miss mask for that method's four picks in each of
+    two blocks. Unsupported game formats and absent method predictions stay None.
+    """
+    if payload.get("version") != 1:
+        raise ValueError("Unsupported prediction-history version")
+    draw_data = payload.get("draws") or {}
+    draw_nos = draw_data.get("nos") or []
+    actuals = draw_data.get("actual") or []
+    if len(draw_nos) != len(actuals):
+        raise ValueError("History draw numbers and actual results have different lengths")
+    actual_by_no = dict(zip(draw_nos, actuals))
+    source_by_no = {}
+    for source, values in (payload.get("sources") or {}).items():
+        source_by_no[source] = dict(zip(values.get("nos") or [], values.get("numbers") or []))
+    source_map = {
+        "ФП": "final", "ЛМА": "analysis_best", "КМ": "analysis_consensus",
+        "ПиХ": "chaos", "РБ": "godmode", "ЗС": "golden", "НВ": "least",
+        "ФП2": "final_v2", "КМ2": "consensus_v2", "РБ2": "godmode_v2", "НВ2": "least_v2",
+    }
+    events = []
+    for draw_no in sorted(draw_nos):
+        actual = actual_by_no.get(draw_no)
+        rows = {}
+        for row, source in source_map.items():
+            numbers = source_by_no.get(source, {}).get(draw_no)
+            rows[row] = encode_hit_mask(numbers, actual) if numbers is not None and actual is not None else None
+        events.append(DrawEvent(int(draw_no), installation_for(int(draw_no)), rows))
+    return events
+
+
 def validate_value(value: str | None) -> str | None:
     """Validate a full 8-bit value. None is missing; '00000000' is a valid value."""
     if value is None:
