@@ -1824,7 +1824,7 @@ def cmd_info(args) -> None:
 
 def cmd_binary_train(args) -> None:
     """Обучить бинарную метамодель на строго walk-forward истории прогнозов."""
-    from lottery.binary_analysis import events_from_history
+    from lottery.binary_analysis import events_from_history, restore_missing_events
     from lottery.binary_meta import train_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
@@ -1833,7 +1833,7 @@ def cmd_binary_train(args) -> None:
     history = load_history(args.game)
     if not history:
         raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
-    events = events_from_history(history)
+    events = restore_missing_events(events_from_history(history))
     if not events or not any(value is not None for event in events for value in event.rows.values()):
         raise SystemExit("Нет совместимых прогнозов формата 4/4. Бинарный анализ требует два блока по четыре числа.")
     start_no = args.start_no or (min(event.draw_no for event in events) if args.all_archive else 14689)
@@ -1855,7 +1855,8 @@ def cmd_binary_train(args) -> None:
     write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
     emit({"type": "result", "binary_model": {
         "path": str(target), "start_no": model["start_no"], "last_no": model["last_no"],
-        "draws": model["draws"], "trained_at": model["trained_at"],
+        "draws": model["draws"], "restored_cells": model["restored_cells"],
+        "unresolved_cells": model["unresolved_cells"], "trained_at": model["trained_at"],
         "rows": {row: {installation: {"samples": item["samples"],
                                   "trained_bits": sum(v is not None for v in item["models"].values())}
                        for installation, item in installations.items()}
@@ -1866,7 +1867,7 @@ def cmd_binary_train(args) -> None:
 
 def cmd_binary_predict(args) -> None:
     """Сформировать прогноз масок на будущий тираж по сохранённой метамодели."""
-    from lottery.binary_analysis import events_from_history, installation_for
+    from lottery.binary_analysis import events_from_history, installation_for, restore_missing_events
     from lottery.binary_meta import predict_meta
     from lottery.games import results_dir
     from lottery.history import load as load_history
@@ -1879,7 +1880,7 @@ def cmd_binary_predict(args) -> None:
         model = json.loads(model_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit("Бинарная метамодель ещё не обучена. Нажмите «Обучить ИИ».")
-    events = events_from_history(history)
+    events = restore_missing_events(events_from_history(history))
     if not events:
         raise SystemExit("В истории нет совместимых цифровых прогнозов.")
     target_draw = args.draw_no or (max(event.draw_no for event in events) + 1)
