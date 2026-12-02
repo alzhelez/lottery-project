@@ -247,13 +247,9 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
                         for before, before_value, after, _after_value in all_transitions}
     previous_current = previous_by_draw.get(current_event.draw_no)
     activity_now = ones(current_value) + (ones(previous_current) if previous_current is not None else 0)
-    previous_by_draw_for_context = {before.draw_no: (
-        next((prior_value for prior, prior_value, after, _ in all_transitions
-              if after.draw_no == before.draw_no), None)
-    ) for before, _value, _after, _after_value in transitions}
     for prev_event, prev_value, target_event, target_value in transitions[-search_window:]:
         d1 = hamming(current_value, prev_value) / 8
-        previous_value = previous_by_draw_for_context.get(prev_event.draw_no)
+        previous_value = previous_by_draw.get(prev_event.draw_no)
         activity_old = ones(prev_value) + (ones(previous_value) if previous_value is not None else 0)
         d2 = abs(activity_now - activity_old) / 16
         peer_distances = []
