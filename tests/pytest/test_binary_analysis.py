@@ -37,9 +37,14 @@ def test_markov_does_not_bridge_missing_values():
 
 
 def test_conditional_full_state_fallback_is_explicit():
-    history = [event(i, "00000000") for i in range(1, 5)]
+    history = [
+        event(1, "00000000"),
+        event(2, "11111111"),
+        event(3, "00110011"),
+        event(4, "01010101"),
+    ]
     prediction = hypothesis_7(history, "ФП", "U1")
-    assert prediction.bits == "00000000"
+    assert prediction.bits == "01010101"
     assert prediction.diagnostics["fallback_used"] is True
 
 
