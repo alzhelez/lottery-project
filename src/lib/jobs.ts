@@ -129,7 +129,8 @@ function argsFor(kind: JobKind, game: string | null, params: Record<string, unkn
     case 'binary_train':
       return ['binary-train', '--game', game!,
         ...(Number.isInteger(params.start_no) ? ['--start-no', String(params.start_no)] : []),
-        ...(params.all_archive === true ? ['--all-archive'] : [])]
+        ...(params.all_archive === true ? ['--all-archive'] : []),
+        ...(params.incremental === true ? ['--incremental'] : [])]
     case 'godmode':
       return ['godmode', '--game', game!, '--budget', String(params.budget ?? 480), ...(params.resume ? ['--resume'] : [])]
     case 'auto':
