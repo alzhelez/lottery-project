@@ -64,10 +64,9 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
                        progress: Callable[[int, int], None] | None = None) -> dict:
     """Generate out-of-sample features chronologically, then fit per-row/per-bit models."""
     ordered = sorted(events, key=lambda event: event.draw_no)
-    samples: dict[str, list[dict]] = defaultdict(list)
+    samples: dict[tuple[str, str], list[dict]] = defaultdict(list)
     calibration: list[dict] = []
-    eligible = [event for event in ordered if event.draw_no >= start_no
-                and event.installation in ("U1", "U2")]
+    eligible = [event for event in ordered if event.draw_no >= start_no]
     total = len(eligible)
     prior: list[DrawEvent] = []
     cursor = 0
@@ -82,7 +81,7 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
             features, predictions = _feature_predictions(
                 prior, event.draw_no, event.installation, calibration, row
             )
-            samples[row].append({
+            samples[(row, event.installation)].append({
                 "draw_no": event.draw_no,
                 "installation": event.installation,
                 "features": features,
@@ -101,15 +100,18 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
             progress(index + 1, total)
 
     fitted = {}
+    installations = sorted({event.installation for event in eligible})
     for row in ROWS:
-        row_samples = samples.get(row, [])
-        per_bit = {str(bit): _fit_logistic(row_samples, bit) for bit in range(BITS)}
-        fitted[row] = {
-            "samples": len(row_samples),
-            "models": per_bit,
-            # Keep compact causal examples for the nearest-history fallback.
-            "examples": row_samples[-5000:],
-        }
+        fitted[row] = {}
+        for installation in installations:
+            row_samples = samples.get((row, installation), [])
+            per_bit = {str(bit): _fit_logistic(row_samples, bit) for bit in range(BITS)}
+            fitted[row][installation] = {
+                "samples": len(row_samples),
+                "models": per_bit,
+                # Keep compact causal examples for the nearest-history fallback.
+                "examples": row_samples[-5000:],
+            }
     return {
         "version": MODEL_VERSION,
         "start_no": start_no,
@@ -168,7 +170,7 @@ def predict_meta(history: Sequence[DrawEvent], target_draw: int, installation: s
         )
         for key in BASE_MODELS:
             raw_base[key][row] = base[key]
-        row_model = (model.get("rows") or {}).get(row) or {}
+        row_model = ((model.get("rows") or {}).get(row) or {}).get(installation) or {}
         per_bit = row_model.get("models") or {}
         if all(per_bit.get(str(bit)) for bit in range(BITS)):
             probs = []
