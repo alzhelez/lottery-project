@@ -43,6 +43,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     job: startJob('binary_train', slug, {
       ...(startNo == null ? {} : { start_no: startNo }),
       all_archive: body.all_archive === true,
+      incremental: body.incremental === true,
     }),
   })
 }
