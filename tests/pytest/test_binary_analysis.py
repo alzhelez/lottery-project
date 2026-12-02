@@ -1,7 +1,7 @@
 """Tests for causal binary forecasting primitives."""
 from lottery.binary_analysis import (
-    DrawEvent, ROWS, format_value, hypothesis_10, hypothesis_7,
-    installation_for, predict, validate_value,
+    DrawEvent, ROWS, encode_hit_mask, events_from_history, format_value,
+    hypothesis_10, hypothesis_7, installation_for, predict, validate_value,
 )
 
 
@@ -61,3 +61,24 @@ def test_predict_keeps_raw_and_limited_predictions_separate():
         assert final_zeros <= 5
         if raw_zeros > 5:
             assert result.zero_limiter[method]["limited_rows"]
+
+
+
+def test_history_conversion_preserves_missing_sources_and_installation():
+    payload = {
+        "version": 1,
+        "draws": {"nos": [14689, 14690], "actual": ["1,2,3,4|5,6,7,8", "1,2,3,4|5,6,7,8"]},
+        "sources": {
+            "final": {"nos": [14689], "numbers": ["1,9,10,11|5,9,10,11"]},
+        },
+    }
+    events = events_from_history(payload)
+    assert [event.installation for event in events] == ["U1", "U2"]
+    assert events[0].rows["ФП"] == "10000000"
+    assert events[0].rows["ЛМА"] is None
+    assert events[1].rows["ФП"] is None
+
+
+def test_hit_mask_rejects_non_four_by_four_formats():
+    assert encode_hit_mask("1,2,3|4,5,6", "1,2,3|4,5,6") is None
+    assert encode_hit_mask("1,2,3,4|5,6,7,8", "1,2,3,4|5,6,7,8") == "11111111"
