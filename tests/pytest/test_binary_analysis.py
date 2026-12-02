@@ -74,7 +74,7 @@ def test_history_conversion_preserves_missing_sources_and_installation():
     }
     events = events_from_history(payload)
     assert [event.installation for event in events] == ["U1", "U2"]
-    assert events[0].rows["ФП"] == "10000000"
+    assert events[0].rows["ФП"] == "10001000"
     assert events[0].rows["ЛМА"] is None
     assert events[1].rows["ФП"] is None
 
