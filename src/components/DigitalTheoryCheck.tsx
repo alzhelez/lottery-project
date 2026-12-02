@@ -281,7 +281,13 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               {String(binaryJob.job?.progress?.stage ?? 'Подготовка')}: {String(binaryJob.job?.progress?.done ?? 0)}
               {' из '}{String(binaryJob.job?.progress?.total ?? '…')}
             </span>}
-            {binaryJob.job?.status === 'done' && <span className="muted small">Модель обучена до тиража №{String((binaryJob.job.result?.binary_model as Record<string, unknown> | undefined)?.last_no ?? '')}.</span>}
+            {binaryJob.job?.status === 'done' && (() => {
+              const summary = binaryJob.job.result?.binary_model as Record<string, unknown> | undefined
+              return <span className="muted small">
+                Модель обучена до тиража №{String(summary?.last_no ?? '')}. Восстановлено масок: {String(summary?.restored_cells ?? 0)};
+                {' '}не удалось восстановить: {String(summary?.unresolved_cells ?? 0)}.
+              </span>
+            })()}
           </div>
           <p className="muted small">
             По умолчанию обучение начинается с тиража №14689. До него установки отличались от текущих;
