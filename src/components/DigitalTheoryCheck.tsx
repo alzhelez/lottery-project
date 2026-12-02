@@ -100,6 +100,12 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
     await binaryJob.start({ ...(allArchive ? {} : { start_no: value }), all_archive: allArchive })
   }
 
+  async function updateBinary() {
+    setBinaryError('')
+    setBinaryForecasts(null)
+    await binaryJob.start({ incremental: true })
+  }
+
   async function buildBinaryForecast() {
     setBinaryBusy(true)
     setBinaryError('')
@@ -277,6 +283,9 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <button className="btn" type="button" onClick={trainBinary} disabled={binaryJob.running}>
               {binaryJob.running ? 'Обучение ИИ…' : 'Обучить ИИ'}
             </button>
+            <button className="btn btn-secondary" type="button" onClick={updateBinary} disabled={binaryJob.running}>
+              {binaryJob.running ? 'Обновление ИИ…' : 'Дообучить ИИ'}
+            </button>
             {binaryJob.running && <span className="muted small">
               {String(binaryJob.job?.progress?.stage ?? 'Подготовка')}: {String(binaryJob.job?.progress?.done ?? 0)}
               {' из '}{String(binaryJob.job?.progress?.total ?? '…')}
@@ -289,6 +298,10 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               </span>
             })()}
           </div>
+          <p className="muted small">
+            «Дообучить ИИ» использует сохранённую модель и добавляет только новые тиражи после контрольного номера.
+            Если модель ещё не обучалась, сначала нажмите «Обучить ИИ».
+          </p>
           <p className="muted small">
             По умолчанию обучение начинается с тиража №14689. До него установки отличались от текущих;
             режим «весь архив» включает старый период отдельно, не смешивая его с U1/U2.
