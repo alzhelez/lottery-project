@@ -1,7 +1,7 @@
 """Tests for causal binary forecasting primitives."""
 from lottery.binary_analysis import (
-    DrawEvent, ROWS, encode_hit_mask, events_from_history, format_value,
-    hypothesis_10, hypothesis_7, installation_for, predict, validate_value,
+    DrawEvent, ModelPrediction, ROWS, encode_hit_mask, events_from_history, format_value,
+    hypothesis_10, hypothesis_7, installation_for, predict, restore_missing_events, validate_value,
 )
 
 
@@ -82,3 +82,26 @@ def test_history_conversion_preserves_missing_sources_and_installation():
 def test_hit_mask_rejects_non_four_by_four_formats():
     assert encode_hit_mask("1,2,3|4,5,6", "1,2,3|4,5,6") is None
     assert encode_hit_mask("1,2,3,4|5,6,7,8", "1,2,3,4|5,6,7,8") == "11111111"
+
+
+
+def test_missing_mask_is_restored_only_by_causal_model_agreement(monkeypatch):
+    import lottery.binary_analysis as binary
+
+    def agreed(*args, **kwargs):
+        return ModelPrediction("01010101", [0.8] * 8, 0.01, {"fallback": False, "fallback_used": False})
+
+    monkeypatch.setattr(binary, "hypothesis_10", agreed)
+    monkeypatch.setattr(binary, "hypothesis_12", agreed)
+    monkeypatch.setattr(binary, "hypothesis_7", agreed)
+    monkeypatch.setattr(binary, "hypothesis_5", agreed)
+    history = []
+    for draw_no in range(1, 7):
+        values = {row: "11111111" for row in ROWS}
+        if draw_no == 6:
+            values["ФП"] = None
+        history.append(DrawEvent(draw_no, "U1", values))
+
+    restored = restore_missing_events(history)
+    assert restored[-1].rows["ФП"] == "01010101"
+    assert "ФП" in restored[-1].restored_rows
