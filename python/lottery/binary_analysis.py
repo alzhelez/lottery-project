@@ -336,7 +336,7 @@ def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
 
 
 def _brier_weights(calibration: Sequence[Mapping[str, object]], row: str,
-                   installation: str, limit: int = 50) -> dict[str, float]:
+                   installation: str, bit: int, limit: int = 50) -> dict[str, float]:
     models = ("10", "12", "7", "5")
     records = [r for r in calibration if r.get("row") == row and
                r.get("installation") == installation][-limit:]
@@ -348,9 +348,8 @@ def _brier_weights(calibration: Sequence[Mapping[str, object]], row: str,
         for record in records:
             probs = record.get("probabilities", {}).get(model)
             actual = validate_value(record.get("actual"))
-            if probs is None or actual is None:
-                continue
-            errors.extend((float(p) - int(actual[i])) ** 2 for i, p in enumerate(probs))
+            if probs is not None and actual is not None and len(probs) > bit:
+                errors.append((float(probs[bit]) - int(actual[bit])) ** 2)
         scores[model] = sum(errors) / len(errors) if errors else 1.0
     raw = {m: exp(-8 * scores[m]) for m in models}
     total = sum(raw.values())
@@ -359,14 +358,17 @@ def _brier_weights(calibration: Sequence[Mapping[str, object]], row: str,
 
 def hypothesis_14(predictions: Mapping[str, ModelPrediction], calibration: Sequence[Mapping[str, object]],
                   row: str, installation: str) -> ModelPrediction:
-    """Adaptive ensemble; calibration records must be strictly prior to the target draw."""
-    weights = _brier_weights(calibration, row, installation)
-    probs = []
-    for bit in range(BITS):
-        probs.append(sum(weights[m] * predictions[m].bit_probabilities[bit]
-                         for m in ("10", "12", "7", "5")))
+    """Adaptive ensemble with independent Brier weights per bit, row, and installation."""
+    weights_by_bit = [
+        _brier_weights(calibration, row, installation, bit) for bit in range(BITS)
+    ]
+    probs = [
+        sum(weights_by_bit[bit][model] * predictions[model].bit_probabilities[bit]
+            for model in ("10", "12", "7", "5"))
+        for bit in range(BITS)
+    ]
     value = "".join("1" if p >= 0.5 else "0" for p in probs)
-    return _prediction(value, probs, weights=weights,
+    return _prediction(value, probs, weights_by_bit=weights_by_bit,
                        calibration_samples=sum(1 for r in calibration
                            if r.get("row") == row and r.get("installation") == installation))
 
