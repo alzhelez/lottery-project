@@ -18,7 +18,7 @@ interface BinaryPrediction {
   draw_no: number
   rows: Record<string, { bits: string; base_predictions: Record<string, { bits: string }> }>
 }
-interface BinaryForecast { label: string; blocks: number[][]; masks: string[] }
+interface BinaryForecast { drawNo: number; label: string; blocks: number[][]; masks: string[]; usedRows: number }
 
 const METHODS: Record<string, { source: string; title: string }> = {
   'ФП': { source: 'final', title: 'Финальное предсказание' },
@@ -120,21 +120,27 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
       const outputs = BINARY_METHODS.map((method) => {
         const blocks = [new Set<number>(), new Set<number>()]
         const masks: string[] = []
+        let usedRows = 0
         for (const row of BINARY_ROWS) {
           const numbers = forecasts.get(row.source)
           const prediction = payload.result!.rows[row.short]
           const mask = method.key === 'meta' ? prediction?.bits : prediction?.base_predictions?.[method.key]?.bits
           if (!numbers || !mask || numbers.length !== 2 || numbers[0]?.length !== 4 ||
-              numbers[1]?.length !== 4 || mask.length !== 8) continue
+              numbers[1]?.length !== 4 || mask.length !== 8) {
+            masks.push(row.short + ': нет данных')
+            continue
+          }
+          usedRows++
           masks.push(row.short + ': ' + mask.slice(0, 4) + '/' + mask.slice(4))
           for (let block = 0; block < 2; block++) {
             const ordered = [...numbers[block]].sort((a, b) => a - b)
             for (let bit = 0; bit < 4; bit++) if (mask[block * 4 + bit] === '1') blocks[block].add(ordered[bit])
           }
         }
-        return { label: method.label, blocks: blocks.map((block) => [...block].sort((a, b) => a - b)), masks }
+        return { drawNo: payload.result!.draw_no, label: method.label,
+          blocks: blocks.map((block) => [...block].sort((a, b) => a - b)), masks, usedRows }
       })
-      if (outputs.every((item) => item.masks.length === 0)) {
+      if (outputs.every((item) => item.usedRows === 0)) {
         throw new Error('Нет подходящих прогнозов формата 4/4. Для бинарного анализа нужны два блока по четыре числа у методов.')
       }
       setBinaryForecasts(outputs)
@@ -289,13 +295,13 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           {binaryError && <p className="error" role="alert" data-testid="binary-analysis-error">{binaryError}</p>}
           {binaryForecasts && (
             <div className="binary-forecast-results" data-testid="binary-analysis-results">
-              <h3>Прогнозы по гипотезам и ИИ</h3>
+              <h3>Прогнозы на тираж №{binaryForecasts[0]?.drawNo} по гипотезам и ИИ</h3>
               {binaryForecasts.map((forecast) => (
                 <div className="binary-forecast-row" key={forecast.label}>
                   <b>{forecast.label}</b>
                   <BlockBalls blocks={forecast.blocks} tone="plain" size="md" />
                   <details>
-                    <summary className="muted small">Маски по рядам ({forecast.masks.length} из 11)</summary>
+                    <summary className="muted small">Маски по рядам ({forecast.usedRows} из 11)</summary>
                     <p className="muted small">{forecast.masks.join(' · ')}</p>
                   </details>
                 </div>
