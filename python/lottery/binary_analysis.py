@@ -79,7 +79,7 @@ class EngineResult:
 
 def _events(history: Sequence[DrawEvent], row: str, installation: str,
             window: int | None = None) -> list[tuple[DrawEvent, str]]:
-    """Available non-missing values for one row, without bridging missing events."""
+    """Available non-missing values for one row; useful for modes, not transitions."""
     out = []
     for event in history:
         if event.installation != installation:
@@ -88,6 +88,19 @@ def _events(history: Sequence[DrawEvent], row: str, installation: str,
         if value is not None:
             out.append((event, value))
     return out[-window:] if window else out
+
+
+def _adjacent_transitions(history: Sequence[DrawEvent], row: str,
+                          installation: str) -> list[tuple[DrawEvent, str, DrawEvent, str]]:
+    """Transitions only across neighboring installation events with both row values present."""
+    stream = [event for event in history if event.installation == installation]
+    out = []
+    for before, after in zip(stream, stream[1:]):
+        left = validate_value(before.rows.get(row))
+        right = validate_value(after.rows.get(row))
+        if left is not None and right is not None:
+            out.append((before, left, after, right))
+    return out
 
 
 def _mode(values: Sequence[str], fallback: str = "00000000") -> str:
@@ -113,8 +126,9 @@ def _prediction(bits: str, probs: Sequence[float], **diagnostics) -> ModelPredic
 def hypothesis_10(history: Sequence[DrawEvent], row: str, installation: str,
                   window: int = 1000) -> ModelPrediction:
     """Markov bit dependency with Laplace smoothing and the specified 1.2 baseline."""
-    seq = _events(history, row, installation)[-window - 1:]
-    transitions = [(a, b) for (_, a), (_, b) in zip(seq, seq[1:])]
+    transitions_all = _adjacent_transitions(history, row, installation)
+    transitions = [(a, b) for _, a, _, b in transitions_all[-window:]]
+    seq = _events(history, row, installation)
     current = seq[-1][1] if seq else None
     probs, bits, counts = [], [], []
     for bit in range(BITS):
@@ -149,8 +163,9 @@ def hypothesis_7(history: Sequence[DrawEvent], row: str, installation: str,
     """Strict full-state continuation; only adjacent available events can form a pair."""
     seq = _events(history, row, installation)
     current = seq[-1][1] if seq else None
-    pairs = list(zip(seq, seq[1:]))[-transition_window:]
-    matches = [(a[0].draw_no, b[1]) for a, b in pairs if current is not None and a[1] == current]
+    pairs = _adjacent_transitions(history, row, installation)[-transition_window:]
+    matches = [(before.draw_no, after_value) for before, before_value, _, after_value
+               in pairs if current is not None and before_value == current]
     if matches:
         counts = Counter(value for _, value in matches)
         best = max(counts.values())
@@ -177,24 +192,9 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
     prior_events = [e for e in history if e.installation == installation
                     and e.draw_no < current_event.draw_no][-search_window:]
     candidates = []
-    for index, event in enumerate(prior_events):
-        previous_values = []
-        for candidate in prior_events[:index + 1]:
-            v = validate_value(candidate.rows.get(row))
-            if v is not None:
-                previous_values.append((candidate, v))
-        if len(previous_values) < 1:
-            continue
-        prev_event, prev_value = previous_values[-1]
-        # Historical target is the next available event for this row in the same
-        # installation; gaps are not treated as adjacent transitions.
-        row_seq = _events(history, row, installation)
-        position = next((i for i, (ev, _) in enumerate(row_seq) if ev.draw_no == prev_event.draw_no), -1)
-        if position < 0 or position + 1 >= len(row_seq):
-            continue
-        target_event, target_value = row_seq[position + 1]
-        if target_event.draw_no > current_event.draw_no:
-            continue
+    transitions = [item for item in _adjacent_transitions(history, row, installation)
+                   if item[0].draw_no < current_event.draw_no and item[2].draw_no <= current_event.draw_no]
+    for prev_event, prev_value, target_event, target_value in transitions[-search_window:]:
         d1 = hamming(current_value, prev_value) / 8
         activity_now = ones(current_value) + (ones(own[-2][1]) if len(own) > 1 else 0)
         earlier = _events(history[:history.index(prev_event) + 1], row, installation)
