@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from math import exp
+from math import exp, prod
 from typing import Iterable, Mapping, Sequence
 
 ROWS = ("ФП", "ЛМА", "КМ", "ПиХ", "РБ", "ЗС", "НВ", "ФП2", "КМ2", "РБ2", "НВ2")
@@ -107,7 +107,7 @@ def _bit_probs(values: Sequence[str]) -> list[float]:
 
 
 def _prediction(bits: str, probs: Sequence[float], **diagnostics) -> ModelPrediction:
-    return ModelPrediction(bits, list(probs), 1.0 if bits == "00000000" else 0.0, diagnostics)
+    return ModelPrediction(bits, list(probs), prod(1.0 - float(p) for p in probs), diagnostics)
 
 
 def hypothesis_10(history: Sequence[DrawEvent], row: str, installation: str,
