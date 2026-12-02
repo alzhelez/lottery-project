@@ -60,6 +60,7 @@ export async function POST(req: Request) {
     }
     params.start_no = startNo
     params.all_archive = body.all_archive === true
+    params.incremental = body.incremental === true
   }
   if (p.kind === 'reset') {
     if (body.clear === true) {
