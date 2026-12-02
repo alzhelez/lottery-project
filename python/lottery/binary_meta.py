@@ -212,6 +212,8 @@ def update_walk_forward(existing_model: Mapping, events: Sequence[DrawEvent],
         # The current event becomes available only after every row's features
         # and labels for this draw have been recorded.
         prior.append(event)
+        if cursor < len(ordered) and ordered[cursor].draw_no == event.draw_no:
+            cursor += 1
         if progress and (index == total - 1 or (index + 1) % 10 == 0):
             progress(index + 1, total)
 
