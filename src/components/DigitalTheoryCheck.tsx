@@ -283,7 +283,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <button className="btn" type="button" onClick={trainBinary} disabled={binaryJob.running}>
               {binaryJob.running ? 'Обучение ИИ…' : 'Обучить ИИ'}
             </button>
-            <button className="btn btn-secondary" type="button" onClick={updateBinary} disabled={binaryJob.running}>
+            <button className="btn" type="button" onClick={updateBinary} disabled={binaryJob.running}>
               {binaryJob.running ? 'Обновление ИИ…' : 'Дообучить ИИ'}
             </button>
             {binaryJob.running && <span className="muted small">
