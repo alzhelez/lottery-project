@@ -292,7 +292,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               {binaryBusy ? 'Рассчитываю…' : 'Построить прогноз на следующий тираж'}
             </button>
           </div>
-          {binaryError && <p className="error" role="alert" data-testid="binary-analysis-error">{binaryError}</p>}
+          {(binaryError || binaryJob.error) && <p className="error" role="alert" data-testid="binary-analysis-error">{binaryError || binaryJob.error}</p>}
           {binaryForecasts && (
             <div className="binary-forecast-results" data-testid="binary-analysis-results">
               <h3>Прогнозы на тираж №{binaryForecasts[0]?.drawNo} по гипотезам и ИИ</h3>
