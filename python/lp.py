@@ -1863,6 +1863,36 @@ def cmd_binary_train(args) -> None:
     say(f"Бинарная метамодель обучена: {model['draws']} тиражей, №{model['start_no']}–{model['last_no']}.")
 
 
+def cmd_binary_predict(args) -> None:
+    """Сформировать прогноз масок на будущий тираж по сохранённой метамодели."""
+    from lottery.binary_analysis import events_from_history, installation_for
+    from lottery.binary_meta import predict_meta
+    from lottery.games import results_dir
+    from lottery.history import load as load_history
+
+    history = load_history(args.game)
+    if not history:
+        raise SystemExit("История прогнозов ещё не построена.")
+    model_path = results_dir(args.game) / "binary_meta.json"
+    try:
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Бинарная метамодель ещё не обучена. Нажмите «Обучить ИИ».")
+    events = events_from_history(history)
+    if not events:
+        raise SystemExit("В истории нет совместимых цифровых прогнозов.")
+    target_draw = args.draw_no or (max(event.draw_no for event in events) + 1)
+    if target_draw <= max(event.draw_no for event in events):
+        raise SystemExit("Прогноз можно строить только на будущий тираж, отсутствующий в истории.")
+    installation = installation_for(target_draw)
+    if installation == "LEGACY":
+        raise SystemExit("Для тиражей до №14689 действует старая конфигурация установок.")
+    result = predict_meta(events, target_draw, installation, model)
+    result["trained_through"] = model.get("last_no")
+    result["trained_from"] = model.get("start_no")
+    emit({"type": "result", "binary_prediction": result})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Движок анализа лотерей")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1887,6 +1917,9 @@ def main() -> None:
     p.add_argument("--game", required=True)
     p.add_argument("--start-no", type=int, help="начальный номер тиража (по умолчанию 14689)")
     p.add_argument("--all-archive", action="store_true", help="обучать на всём архиве, включая старый период")
+    p = sub.add_parser("binary-predict", help="прогноз бинарных масок на следующий тираж")
+    p.add_argument("--game", required=True)
+    p.add_argument("--draw-no", type=int, help="номер будущего тиража")
     p = sub.add_parser("repeats", help="повторы по позициям выпадения: все задержки и сдвиги")
     p.add_argument("--game", required=True)
     p = sub.add_parser("chaos", help="порядок из хаоса: динамика тиражей отдельно по лототрону и ГСЧ")
@@ -1961,7 +1994,7 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
-                "binary-train": cmd_binary_train,
+                "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
                 "rules": cmd_rules, "nextdraw": cmd_nextdraw, "chaos": cmd_chaos, "archive": cmd_archive,
