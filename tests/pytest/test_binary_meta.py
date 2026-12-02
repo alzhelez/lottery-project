@@ -19,7 +19,8 @@ def test_walk_forward_meta_model_uses_prior_draws_and_predicts_masks():
     assert model["version"] == 1
     assert model["first_no"] == 14689
     assert model["last_no"] == 14738
-    assert model["rows"]["ФП"]["samples"] == 50
+    assert model["rows"]["ФП"]["U1"]["samples"] + model["rows"]["ФП"]["U2"]["samples"] == 50
+    assert "LEGACY" not in model["rows"]["ФП"]
 
     result = predict_meta(events, 14739, installation_for(14739), model)
     assert result["draw_no"] == 14739
