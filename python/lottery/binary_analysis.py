@@ -239,17 +239,21 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
     if not own:
         return _prediction("00000000", [0.5] * BITS, similar_cases=0, fallback=True)
     current_event, current_value = own[-1]
-    prior_events = [e for e in history if e.installation == installation
-                    and e.draw_no < current_event.draw_no][-search_window:]
     candidates = []
-    transitions = [item for item in _adjacent_transitions(history, row, installation)
+    all_transitions = _adjacent_transitions(history, row, installation)
+    transitions = [item for item in all_transitions
                    if item[0].draw_no < current_event.draw_no and item[2].draw_no <= current_event.draw_no]
-    own_positions = {event.draw_no: i for i, (event, _) in enumerate(own)}
+    previous_by_draw = {after.draw_no: before_value
+                        for before, before_value, after, _after_value in all_transitions}
+    previous_current = previous_by_draw.get(current_event.draw_no)
+    activity_now = ones(current_value) + (ones(previous_current) if previous_current is not None else 0)
+    previous_by_draw_for_context = {before.draw_no: (
+        next((prior_value for prior, prior_value, after, _ in all_transitions
+              if after.draw_no == before.draw_no), None)
+    ) for before, _value, _after, _after_value in transitions}
     for prev_event, prev_value, target_event, target_value in transitions[-search_window:]:
         d1 = hamming(current_value, prev_value) / 8
-        activity_now = ones(current_value) + (ones(own[-2][1]) if len(own) > 1 else 0)
-        position = own_positions.get(prev_event.draw_no, -1)
-        previous_value = own[position - 1][1] if position > 0 else None
+        previous_value = previous_by_draw_for_context.get(prev_event.draw_no)
         activity_old = ones(prev_value) + (ones(previous_value) if previous_value is not None else 0)
         d2 = abs(activity_now - activity_old) / 16
         peer_distances = []
