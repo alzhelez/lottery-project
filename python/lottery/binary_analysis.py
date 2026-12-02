@@ -108,6 +108,7 @@ class DrawEvent:
     draw_no: int
     installation: str
     rows: Mapping[str, str | None]
+    restored_rows: tuple[str, ...] = ()
 
 
 @dataclass
@@ -125,6 +126,46 @@ class EngineResult:
     raw_predictions: dict[str, dict[str, ModelPrediction]]
     final_predictions: dict[str, dict[str, ModelPrediction]]
     zero_limiter: dict
+
+
+def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
+    """Conservatively recover missing masks using only earlier events.
+
+    A value is restored only when at least three non-fallback hypotheses agree
+    on the complete 8-bit mask. Otherwise it remains None, never an all-zero mask.
+    """
+    restored_history: list[DrawEvent] = []
+    for event in sorted(events, key=lambda item: item.draw_no):
+        rows = dict(event.rows)
+        restored = list(event.restored_rows)
+        if event.installation != "LEGACY" or restored_history:
+            for row in ROWS:
+                if rows.get(row) is not None:
+                    continue
+                prior = [item for item in restored_history
+                         if item.draw_no < event.draw_no]
+                if len(_events(prior, row, event.installation)) < 5:
+                    continue
+                candidates = [
+                    hypothesis_10(prior, row, event.installation),
+                    hypothesis_12(prior, row, event.installation),
+                    hypothesis_7(prior, row, event.installation),
+                    hypothesis_5(prior, row, event.installation),
+                ]
+                reliable = [
+                    prediction.bits for prediction in candidates
+                    if not prediction.diagnostics.get("fallback", False)
+                    and not prediction.diagnostics.get("fallback_used", False)
+                ]
+                counts = Counter(reliable)
+                if counts and max(counts.values()) >= 3:
+                    best = max(counts, key=counts.get)
+                    rows[row] = best
+                    restored.append(row)
+        restored_history.append(DrawEvent(
+            event.draw_no, event.installation, rows, tuple(sorted(set(restored)))
+        ))
+    return restored_history
 
 
 def _events(history: Sequence[DrawEvent], row: str, installation: str,
