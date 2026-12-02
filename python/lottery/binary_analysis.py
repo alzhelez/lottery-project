@@ -1,0 +1,364 @@
+"""Causal binary forecasting engine for the five digital-theory hypotheses.
+
+The module is deliberately independent from the web/API layer. Values are eight
+binary characters (four before and four after '/'). None is missing data; the
+all-zero value is a real observation. Events must be supplied in chronological
+order and contain only information available at that point in time.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from math import exp
+from typing import Iterable, Mapping, Sequence
+
+ROWS = ("ФП", "ЛМА", "КМ", "ПиХ", "РБ", "ЗС", "НВ", "ФП2", "КМ2", "РБ2", "НВ2")
+INSTALLATION_CYCLE = (
+    "U1", "U2", "U2", "U1", "U2", "U2", "U1", "U2", "U2", "U1",
+    "U2", "U2", "U1", "U2", "U2", "U2", "U2", "U2", "U1", "U2",
+)
+INSTALLATION_START = 14689
+MAX_FULL_ZERO_ROWS = 5
+BITS = 8
+
+
+def installation_for(draw_no: int, start_no: int = INSTALLATION_START) -> str:
+    """Installation schedule from start_no; pre-start draws are explicitly legacy."""
+    if draw_no < start_no:
+        return "LEGACY"
+    return INSTALLATION_CYCLE[(draw_no - start_no) % len(INSTALLATION_CYCLE)]
+
+
+def validate_value(value: str | None) -> str | None:
+    """Validate a full 8-bit value. None is missing; '00000000' is a valid value."""
+    if value is None:
+        return None
+    value = value.replace("/", "")
+    if len(value) != BITS or any(bit not in "01" for bit in value):
+        raise ValueError(f"Expected eight bits or None, got {value!r}")
+    return value
+
+
+def format_value(value: str) -> str:
+    value = validate_value(value)
+    assert value is not None
+    return value[:4] + "/" + value[4:]
+
+
+def hamming(a: str, b: str) -> int:
+    return sum(x != y for x, y in zip(a, b))
+
+
+def ones(value: str) -> int:
+    return value.count("1")
+
+
+@dataclass(frozen=True)
+class DrawEvent:
+    draw_no: int
+    installation: str
+    rows: Mapping[str, str | None]
+
+
+@dataclass
+class ModelPrediction:
+    bits: str
+    bit_probabilities: list[float]
+    zero_probability: float
+    diagnostics: dict = field(default_factory=dict)
+
+
+@dataclass
+class EngineResult:
+    draw_no: int
+    installation: str
+    raw_predictions: dict[str, dict[str, ModelPrediction]]
+    final_predictions: dict[str, dict[str, ModelPrediction]]
+    zero_limiter: dict
+
+
+def _events(history: Sequence[DrawEvent], row: str, installation: str,
+            window: int | None = None) -> list[tuple[DrawEvent, str]]:
+    """Available non-missing values for one row, without bridging missing events."""
+    out = []
+    for event in history:
+        if event.installation != installation:
+            continue
+        value = validate_value(event.rows.get(row))
+        if value is not None:
+            out.append((event, value))
+    return out[-window:] if window else out
+
+
+def _mode(values: Sequence[str], fallback: str = "00000000") -> str:
+    if not values:
+        return fallback
+    counts = Counter(values)
+    best = max(counts.values())
+    # Most recent wins ties.
+    return next(value for value in reversed(values) if counts[value] == best)
+
+
+def _bit_probs(values: Sequence[str]) -> list[float]:
+    if not values:
+        return [0.5] * BITS
+    return [(sum(v[i] == "1" for v in values) + 1) / (len(values) + 2)
+            for i in range(BITS)]
+
+
+def _prediction(bits: str, probs: Sequence[float], **diagnostics) -> ModelPrediction:
+    return ModelPrediction(bits, list(probs), 1.0 if bits == "00000000" else 0.0, diagnostics)
+
+
+def hypothesis_10(history: Sequence[DrawEvent], row: str, installation: str,
+                  window: int = 1000) -> ModelPrediction:
+    """Markov bit dependency with Laplace smoothing and the specified 1.2 baseline."""
+    seq = _events(history, row, installation)[-window - 1:]
+    transitions = [(a, b) for (_, a), (_, b) in zip(seq, seq[1:])]
+    current = seq[-1][1] if seq else None
+    probs, bits, counts = [], [], []
+    for bit in range(BITS):
+        n00 = n01 = n10 = n11 = n1 = n = 0
+        for before, after in transitions:
+            x, y = before[bit], after[bit]
+            n += 1
+            n1 += y == "1"
+            if x == "0" and y == "0": n00 += 1
+            elif x == "0" and y == "1": n01 += 1
+            elif x == "1" and y == "0": n10 += 1
+            else: n11 += 1
+        base = (n1 + 1) / (n + 2)
+        if current is None:
+            p = base
+            last = "0"
+        else:
+            last = current[bit]
+            p = ((n01 + 1) / (n00 + n01 + 2) if last == "0"
+                 else (n11 + 1) / (n10 + n11 + 2))
+        probs.append(p)
+        bits.append("1" if p >= 1.2 * base else "0")
+        counts.append({"00": n00, "01": n01, "10": n10, "11": n11,
+                       "baseline": base, "last": last})
+    value = "".join(bits)
+    return _prediction(value, probs, transitions=len(transitions), bit_counts=counts,
+                       fallback=not bool(transitions))
+
+
+def hypothesis_7(history: Sequence[DrawEvent], row: str, installation: str,
+                 transition_window: int = 300, fallback_window: int = 5) -> ModelPrediction:
+    """Strict full-state continuation; only adjacent available events can form a pair."""
+    seq = _events(history, row, installation)
+    current = seq[-1][1] if seq else None
+    pairs = list(zip(seq, seq[1:]))[-transition_window:]
+    matches = [(a[0].draw_no, b[1]) for a, b in pairs if current is not None and a[1] == current]
+    if matches:
+        counts = Counter(value for _, value in matches)
+        best = max(counts.values())
+        selected = next(value for _, value in reversed(matches) if counts[value] == best)
+        support = counts[selected]
+        fallback = False
+    else:
+        selected = _mode([v for _, v in seq[-fallback_window:]])
+        support = 0
+        fallback = True
+    probs = [1.0 if selected[i] == "1" else 0.0 for i in range(BITS)]
+    return _prediction(selected, probs, transition_matches=len(matches), support=support,
+                       fallback_used=fallback)
+
+
+def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
+                  top_k: int = 30, search_window: int = 1000,
+                  half_life: float = 200.0) -> ModelPrediction:
+    """Similarity-weighted historical analogue model over full 8-bit states."""
+    own = _events(history, row, installation)
+    if not own:
+        return _prediction("00000000", [0.5] * BITS, similar_cases=0, fallback=True)
+    current_event, current_value = own[-1]
+    prior_events = [e for e in history if e.installation == installation
+                    and e.draw_no < current_event.draw_no][-search_window:]
+    candidates = []
+    for index, event in enumerate(prior_events):
+        previous_values = []
+        for candidate in prior_events[:index + 1]:
+            v = validate_value(candidate.rows.get(row))
+            if v is not None:
+                previous_values.append((candidate, v))
+        if len(previous_values) < 1:
+            continue
+        prev_event, prev_value = previous_values[-1]
+        # Historical target is the next available event for this row in the same
+        # installation; gaps are not treated as adjacent transitions.
+        row_seq = _events(history, row, installation)
+        position = next((i for i, (ev, _) in enumerate(row_seq) if ev.draw_no == prev_event.draw_no), -1)
+        if position < 0 or position + 1 >= len(row_seq):
+            continue
+        target_event, target_value = row_seq[position + 1]
+        if target_event.draw_no > current_event.draw_no:
+            continue
+        d1 = hamming(current_value, prev_value) / 8
+        activity_now = ones(current_value) + (ones(own[-2][1]) if len(own) > 1 else 0)
+        earlier = _events(history[:history.index(prev_event) + 1], row, installation)
+        activity_old = ones(prev_value) + (ones(earlier[-2][1]) if len(earlier) > 1 else 0)
+        d2 = abs(activity_now - activity_old) / 16
+        peer_distances = []
+        for peer in ROWS:
+            if peer == row:
+                continue
+            a = validate_value(current_event.rows.get(peer))
+            b = validate_value(prev_event.rows.get(peer))
+            if a is not None and b is not None:
+                peer_distances.append(hamming(a, b) / 8)
+        if len(peer_distances) < 5:
+            continue
+        d3 = sum(peer_distances) / len(peer_distances)
+        distance = 0.35 * d1 + 0.25 * d2 + 0.40 * d3
+        age = max(0, current_event.draw_no - target_event.draw_no)
+        weight = exp(-distance) * (2 ** (-age / half_life))
+        candidates.append((distance, age, weight, target_value))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    selected = candidates[:top_k]
+    if not selected:
+        fallback_values = [v for _, v in own[-50:]]
+        value = _mode(fallback_values)
+        probs = _bit_probs(fallback_values)
+        return _prediction(value, probs, similar_cases=0, fallback=True)
+    total = sum(item[2] for item in selected)
+    support: dict[str, float] = {}
+    for _, _, weight, value in selected:
+        support[value] = support.get(value, 0.0) + weight
+    value = max(support, key=support.get)
+    probs = [sum(w for _, _, w, v in selected if v[i] == "1") / total
+             for i in range(BITS)]
+    return _prediction(value, probs, similar_cases=len(selected),
+                       confidence=support[value] / total, fallback=False)
+
+
+def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
+                 window: int = 1000, min_samples: int = 20) -> ModelPrediction:
+    """Cross-row bit synchronization with activity buckets and H10 fallback."""
+    events = [e for e in history if e.installation == installation][-window:]
+    probs, bits, supports = [], [], []
+    for bit in range(BITS):
+        samples = []
+        for event in events:
+            target = validate_value(event.rows.get(row))
+            if target is None:
+                continue
+            peers = [validate_value(event.rows.get(peer)) for peer in ROWS if peer != row]
+            peers = [v for v in peers if v is not None]
+            if len(peers) < 5:
+                continue
+            activity = sum(v[bit] == "1" for v in peers)
+            bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
+            samples.append((bucket, target[bit]))
+        current_event = next((e for e in reversed(history) if e.installation == installation), None)
+        current_peers = ([validate_value(current_event.rows.get(peer)) for peer in ROWS if peer != row]
+                         if current_event else [])
+        current_peers = [v for v in current_peers if v is not None]
+        if len(current_peers) < 5:
+            fallback = hypothesis_10(history, row, installation, window)
+            return _prediction(fallback.bits, fallback.bit_probabilities,
+                               fallback_used=True, reason="insufficient current peer rows",
+                               support_counts=supports)
+        activity = sum(v[bit] == "1" for v in current_peers)
+        bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
+        matching = [y for b, y in samples if b == bucket]
+        if len(matching) < min_samples:
+            fallback = hypothesis_10(history, row, installation, window)
+            return _prediction(fallback.bits, fallback.bit_probabilities,
+                               fallback_used=True, reason="insufficient matching contexts",
+                               support_counts=supports)
+        n1, n = sum(y == "1" for y in matching), len(matching)
+        p_base = (n1 + 1) / (n + 2)
+        p_sync = (n1 + 10 * p_base) / (n + 10)
+        probs.append(p_sync)
+        bits.append("1" if p_sync >= max(1.2 * p_base, p_base + 0.03) else "0")
+        supports.append(n)
+    value = "".join(bits)
+    return _prediction(value, probs, fallback_used=False, support_counts=supports)
+
+
+def _brier_weights(calibration: Sequence[Mapping[str, object]], row: str,
+                   installation: str, limit: int = 50) -> dict[str, float]:
+    models = ("10", "12", "7", "5")
+    records = [r for r in calibration if r.get("row") == row and
+               r.get("installation") == installation][-limit:]
+    if len(records) < 20:
+        return {m: 0.25 for m in models}
+    scores = {}
+    for model in models:
+        errors = []
+        for record in records:
+            probs = record.get("probabilities", {}).get(model)
+            actual = validate_value(record.get("actual"))
+            if probs is None or actual is None:
+                continue
+            errors.extend((float(p) - int(actual[i])) ** 2 for i, p in enumerate(probs))
+        scores[model] = sum(errors) / len(errors) if errors else 1.0
+    raw = {m: exp(-8 * scores[m]) for m in models}
+    total = sum(raw.values())
+    return {m: value / total for m, value in raw.items()}
+
+
+def hypothesis_14(predictions: Mapping[str, ModelPrediction], calibration: Sequence[Mapping[str, object]],
+                  row: str, installation: str) -> ModelPrediction:
+    """Adaptive ensemble; calibration records must be strictly prior to the target draw."""
+    weights = _brier_weights(calibration, row, installation)
+    probs = []
+    for bit in range(BITS):
+        probs.append(sum(weights[m] * predictions[m].bit_probabilities[bit]
+                         for m in ("10", "12", "7", "5")))
+    value = "".join("1" if p >= 0.5 else "0" for p in probs)
+    return _prediction(value, probs, weights=weights,
+                       calibration_samples=sum(1 for r in calibration
+                           if r.get("row") == row and r.get("installation") == installation))
+
+
+def _limit_zeros(predictions: dict[str, ModelPrediction], max_zeros: int = MAX_FULL_ZERO_ROWS) -> dict:
+    zero_rows = [row for row, pred in predictions.items() if pred.bits == "00000000"]
+    if len(zero_rows) <= max_zeros:
+        return {"raw_zero_rows": zero_rows, "limited_rows": [], "max_full_zero_rows": max_zeros}
+    ranked = sorted(zero_rows, key=lambda row: predictions[row].zero_probability, reverse=True)
+    keep = set(ranked[:max_zeros])
+    changed = []
+    for row in zero_rows:
+        if row in keep:
+            continue
+        pred = predictions[row]
+        # Closest non-zero bit vector: activate the bit with the highest probability.
+        bit = max(range(BITS), key=lambda i: pred.bit_probabilities[i])
+        bits = list(pred.bits)
+        bits[bit] = "1"
+        pred.bits = "".join(bits)
+        pred.zero_probability = 0.0
+        pred.diagnostics = {**pred.diagnostics, "zero_limiter_applied": True,
+                            "limiter_reason": "more than five full-zero rows"}
+        changed.append(row)
+    return {"raw_zero_rows": zero_rows, "limited_rows": changed,
+            "max_full_zero_rows": max_zeros}
+
+
+def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
+            calibration: Sequence[Mapping[str, object]] = (),
+            row_names: Iterable[str] = ROWS) -> EngineResult:
+    """Predict all rows for one target; target outcomes must not be present in history."""
+    prior = [event for event in history if event.draw_no < target_draw]
+    raw: dict[str, dict[str, ModelPrediction]] = {}
+    final: dict[str, dict[str, ModelPrediction]] = {}
+    for row in row_names:
+        h10 = hypothesis_10(prior, row, installation)
+        h12 = hypothesis_12(prior, row, installation)
+        h7 = hypothesis_7(prior, row, installation)
+        h5 = hypothesis_5(prior, row, installation)
+        models = {"10": h10, "12": h12, "7": h7, "5": h5}
+        h14 = hypothesis_14(models, [r for r in calibration
+                                     if int(r.get("draw_no", 0)) < target_draw],
+                             row, installation)
+        raw[row] = {**models, "14": h14}
+        final[row] = {key: ModelPrediction(value.bits, list(value.bit_probabilities),
+                                           value.zero_probability, dict(value.diagnostics))
+                      for key, value in raw[row].items()}
+    limiter = {}
+    for key in ("10", "12", "7", "5", "14"):
+        limiter[key] = _limit_zeros({row: final[row][key] for row in final})
+    return EngineResult(target_draw, installation, raw, final, limiter)
