@@ -15,8 +15,9 @@ from .binary_analysis import (
 )
 
 MODEL_VERSION = 1
-BASE_MODELS = ("10", "12", "7", "5")
-FEATURE_MODELS = ("10", "12", "7", "5", "14")
+CALIBRATION_MODELS = ("10", "12", "7", "5")
+BASE_MODELS = ("10", "12", "7", "5", "14")
+FEATURE_MODELS = BASE_MODELS
 
 
 def _feature_predictions(history: Sequence[DrawEvent], target_draw: int,
@@ -93,7 +94,7 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
                 "installation": event.installation,
                 "actual": actual,
                 "probabilities": {
-                    key: list(predictions[key].bit_probabilities) for key in BASE_MODELS
+                    key: list(predictions[key].bit_probabilities) for key in CALIBRATION_MODELS
                 },
             })
         if progress and (index == total - 1 or (index + 1) % 10 == 0):
