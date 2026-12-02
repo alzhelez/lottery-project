@@ -1,0 +1,197 @@
+"""Walk-forward supervised meta-model for binary hit/miss forecasts.
+
+Training features are generated strictly before each target draw. The target's
+actual mask is added only after its feature vector has been recorded.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from math import exp
+from typing import Callable, Mapping, Sequence
+
+from .binary_analysis import (
+    BITS, ROWS, DrawEvent, ModelPrediction, hypothesis_5, hypothesis_7,
+    hypothesis_10, hypothesis_12, hypothesis_14, validate_value,
+)
+
+MODEL_VERSION = 1
+BASE_MODELS = ("10", "12", "7", "5")
+FEATURE_MODELS = ("10", "12", "7", "5", "14")
+
+
+def _feature_predictions(history: Sequence[DrawEvent], target_draw: int,
+                         installation: str, calibration: Sequence[Mapping],
+                         row: str) -> tuple[list[float], dict[str, ModelPrediction]]:
+    prior = [event for event in history if event.draw_no < target_draw]
+    predictions = {
+        "10": hypothesis_10(prior, row, installation),
+        "12": hypothesis_12(prior, row, installation),
+        "7": hypothesis_7(prior, row, installation),
+        "5": hypothesis_5(prior, row, installation),
+    }
+    predictions["14"] = hypothesis_14(
+        predictions,
+        [record for record in calibration
+         if record.get("row") == row and record.get("installation") == installation
+         and int(record.get("draw_no", 0)) < target_draw],
+        row, installation,
+    )
+    features = [float(p) for key in FEATURE_MODELS for p in predictions[key].bit_probabilities]
+    return features, predictions
+
+
+def _fit_logistic(samples: Sequence[Mapping], bit: int) -> dict | None:
+    labels = [int(str(sample["actual"])[bit]) for sample in samples]
+    if len(samples) < 40 or len(set(labels)) < 2:
+        return None
+    try:
+        from sklearn.linear_model import LogisticRegression
+        x = [sample["features"] for sample in samples]
+        model = LogisticRegression(C=0.25, solver="liblinear", max_iter=500, random_state=7)
+        model.fit(x, labels)
+        return {
+            "coef": [float(v) for v in model.coef_[0]],
+            "intercept": float(model.intercept_[0]),
+            "samples": len(labels),
+            "positive": sum(labels),
+        }
+    except (ImportError, ValueError):
+        return None
+
+
+def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
+                       progress: Callable[[int, int], None] | None = None) -> dict:
+    """Generate out-of-sample features chronologically, then fit per-row/per-bit models."""
+    ordered = sorted(events, key=lambda event: event.draw_no)
+    samples: dict[str, list[dict]] = defaultdict(list)
+    calibration: list[dict] = []
+    eligible = [event for event in ordered if event.draw_no >= start_no
+                and event.installation in ("U1", "U2")]
+    total = len(eligible)
+    for index, event in enumerate(eligible):
+        prior = [item for item in ordered if item.draw_no < event.draw_no]
+        for row in ROWS:
+            actual = validate_value(event.rows.get(row))
+            if actual is None:
+                continue
+            features, predictions = _feature_predictions(
+                prior, event.draw_no, event.installation, calibration, row
+            )
+            samples[row].append({
+                "draw_no": event.draw_no,
+                "installation": event.installation,
+                "features": features,
+                "actual": actual,
+            })
+            calibration.append({
+                "draw_no": event.draw_no,
+                "row": row,
+                "installation": event.installation,
+                "actual": actual,
+                "probabilities": {
+                    key: list(predictions[key].bit_probabilities) for key in BASE_MODELS
+                },
+            })
+        if progress and (index == total - 1 or (index + 1) % 10 == 0):
+            progress(index + 1, total)
+
+    fitted = {}
+    for row in ROWS:
+        row_samples = samples.get(row, [])
+        per_bit = {str(bit): _fit_logistic(row_samples, bit) for bit in range(BITS)}
+        fitted[row] = {
+            "samples": len(row_samples),
+            "models": per_bit,
+            # Keep compact causal examples for the nearest-history fallback.
+            "examples": row_samples[-5000:],
+        }
+    return {
+        "version": MODEL_VERSION,
+        "start_no": start_no,
+        "first_no": eligible[0].draw_no if eligible else None,
+        "last_no": eligible[-1].draw_no if eligible else None,
+        "draws": total,
+        "rows": fitted,
+        "calibration": calibration[-5000:],
+    }
+
+
+def _sigmoid(value: float) -> float:
+    if value >= 0:
+        z = exp(-value)
+        return 1.0 / (1.0 + z)
+    z = exp(value)
+    return z / (1.0 + z)
+
+
+def _nearest_fallback(features: Sequence[float], examples: Sequence[Mapping]) -> tuple[str, list[float], dict]:
+    current = [int(value >= 0.5) for value in features]
+    ranked = []
+    for sample in examples:
+        vector = sample.get("features") or []
+        if len(vector) != len(current):
+            continue
+        distance = sum(a != int(value >= 0.5) for a, value in zip(current, vector))
+        ranked.append((distance, int(sample.get("draw_no", 0)), str(sample["actual"])))
+    if not ranked:
+        return "00000000", [0.5] * BITS, {"fallback": True, "reason": "no training examples"}
+    min_distance = min(item[0] for item in ranked)
+    nearest = sorted((item for item in ranked if item[0] == min_distance),
+                     key=lambda item: item[1], reverse=True)[:30]
+    probabilities = [
+        sum(int(item[2][bit]) for item in nearest) / len(nearest)
+        for bit in range(BITS)
+    ]
+    bits = "".join("1" if p >= 0.5 else "0" for p in probabilities)
+    return bits, probabilities, {
+        "fallback": True, "reason": "nearest historical situations",
+        "hamming_distance": min_distance, "support": len(nearest),
+        "nearest_draws": [item[1] for item in nearest[:10]],
+    }
+
+
+def predict_meta(history: Sequence[DrawEvent], target_draw: int, installation: str,
+                 model: Mapping, row_names: Sequence[str] = ROWS) -> dict:
+    """Predict target masks using a previously trained, strictly historical model."""
+    if model.get("version") != MODEL_VERSION:
+        raise ValueError("Unsupported or missing meta-model version")
+    output = {}
+    calibration = model.get("calibration") or []
+    for row in row_names:
+        features, base = _feature_predictions(history, target_draw, installation, calibration, row)
+        row_model = (model.get("rows") or {}).get(row) or {}
+        per_bit = row_model.get("models") or {}
+        if all(per_bit.get(str(bit)) for bit in range(BITS)):
+            probs = []
+            for bit in range(BITS):
+                fitted = per_bit[str(bit)]
+                score = float(fitted["intercept"]) + sum(
+                    float(weight) * value for weight, value in zip(fitted["coef"], features)
+                )
+                probs.append(_sigmoid(score))
+            bits = "".join("1" if p >= 0.5 else "0" for p in probs)
+            diagnostics = {"fallback": False, "training_samples": row_model.get("samples", 0)}
+        else:
+            bits, probs, diagnostics = _nearest_fallback(
+                features, row_model.get("examples") or []
+            )
+        output[row] = {
+            "bits": bits,
+            "formatted": bits[:4] + "/" + bits[4:],
+            "bit_probabilities": probs,
+            "diagnostics": diagnostics,
+            "base_predictions": {
+                key: {
+                    "bits": prediction.bits,
+                    "formatted": prediction.bits[:4] + "/" + prediction.bits[4:],
+                    "probabilities": prediction.bit_probabilities,
+                }
+                for key, prediction in base.items()
+            },
+        }
+    return {
+        "draw_no": target_draw,
+        "installation": installation,
+        "model_version": MODEL_VERSION,
+        "rows": output,
+    }
