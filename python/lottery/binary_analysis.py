@@ -268,8 +268,13 @@ def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
             return _prediction(fallback.bits, fallback.bit_probabilities,
                                fallback_used=True, reason="insufficient matching contexts",
                                support_counts=supports)
+        # Global bit baseline is the prior; the context-specific sample supplies
+        # the synchronization likelihood. Using the same sample for both would
+        # algebraically collapse the smoothed estimate back to its own baseline.
+        all_targets = [target for _own, _bucket, target in samples]
+        global_n1, global_n = sum(y == "1" for y in all_targets), len(all_targets)
+        p_base = (global_n1 + 1) / (global_n + 2)
         n1, n = sum(y == "1" for y in matching), len(matching)
-        p_base = (n1 + 1) / (n + 2)
         p_sync = (n1 + 10 * p_base) / (n + 10)
         probs.append(p_sync)
         bits.append("1" if p_sync >= max(1.2 * p_base, p_base + 0.03) else "0")
