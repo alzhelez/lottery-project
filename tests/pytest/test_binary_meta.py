@@ -75,7 +75,7 @@ def test_incremental_update_does_not_train_on_restored_masks():
                          {row: "11110000" for row in ROWS}, restored_rows=("ФП",))
     initial = train_walk_forward([first], start_no=14689)
     updated = update_walk_forward(initial, [first, restored])
-    assert updated["rows"]["ФП"]["U2"]["samples"] == 0
+    assert "U2" not in updated["rows"]["ФП"]
     assert updated["rows"]["ЛМА"]["U2"]["samples"] == 1
 
 
