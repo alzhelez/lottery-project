@@ -66,6 +66,7 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
     ordered = sorted(events, key=lambda event: event.draw_no)
     samples: dict[tuple[str, str], list[dict]] = defaultdict(list)
     calibration: list[dict] = []
+    calibration_by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
     eligible = [event for event in ordered if event.draw_no >= start_no]
     total = len(eligible)
     prior: list[DrawEvent] = []
@@ -79,7 +80,8 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
             if actual is None:
                 continue
             features, predictions = _feature_predictions(
-                prior, event.draw_no, event.installation, calibration, row
+                prior, event.draw_no, event.installation,
+                calibration_by_key[(row, event.installation)], row
             )
             samples[(row, event.installation)].append({
                 "draw_no": event.draw_no,
@@ -87,7 +89,7 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
                 "features": features,
                 "actual": actual,
             })
-            calibration.append({
+            calibration_record = {
                 "draw_no": event.draw_no,
                 "row": row,
                 "installation": event.installation,
@@ -95,7 +97,9 @@ def train_walk_forward(events: Sequence[DrawEvent], start_no: int = 14689,
                 "probabilities": {
                     key: list(predictions[key].bit_probabilities) for key in CALIBRATION_MODELS
                 },
-            })
+            }
+            calibration.append(calibration_record)
+            calibration_by_key[(row, event.installation)].append(calibration_record)
         if progress and (index == total - 1 or (index + 1) % 10 == 0):
             progress(index + 1, total)
 
