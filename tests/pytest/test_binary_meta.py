@@ -27,3 +27,20 @@ def test_walk_forward_meta_model_uses_prior_draws_and_predicts_masks():
     assert set(result["rows"]) == set(ROWS)
     assert all(len(item["bits"]) == 8 for item in result["rows"].values())
     assert all("actual" not in item for item in result["rows"].values())
+
+
+
+def test_logistic_meta_fit_returns_coefficients_for_both_classes():
+    from lottery.binary_meta import _fit_logistic
+
+    samples = [
+        {
+            "features": [float((index + bit) % 2) for bit in range(40)],
+            "actual": "".join("1" if (index + bit) % 2 else "0" for bit in range(8)),
+        }
+        for index in range(60)
+    ]
+    fitted = _fit_logistic(samples, 0)
+    assert fitted is not None
+    assert len(fitted["coef"]) == 40
+    assert fitted["samples"] == 60
