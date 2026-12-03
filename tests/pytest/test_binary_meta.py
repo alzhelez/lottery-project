@@ -98,7 +98,7 @@ def test_binary_diagnostics_uses_chronological_holdout_and_reports_coefficients(
 
     assert diagnostics["trained_through"] == 14788
     assert diagnostics["holdout_fraction"] == 0.2
-    group = diagnostics["rows"]["ФП"]["U1"]
+    group = diagnostics["rows"]["ФП"]["U2"]
     assert group["samples"] > 40
     assert group["holdout_from"] is not None
     assert group["meta_brier"] is not None
