@@ -8,7 +8,18 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
   if (!isValidSlug(slug)) return NextResponse.json({ error: 'Неверный запрос' }, { status: 400 })
-  const raw = new URL(req.url).searchParams.get('draw_no')
+  const url = new URL(req.url)
+  if (url.searchParams.get('diagnostics') === '1') {
+    try {
+      const event = await runEngine(['binary-diagnostics', '--game', slug], 120_000)
+      return NextResponse.json({ diagnostics: event.binary_diagnostics ?? null })
+    } catch (error) {
+      return NextResponse.json({
+        error: error instanceof Error ? error.message : 'Не удалось получить диагностику модели',
+      }, { status: 409 })
+    }
+  }
+  const raw = url.searchParams.get('draw_no')
   const drawNo = raw == null ? undefined : Number(raw)
   if (drawNo != null && (!Number.isInteger(drawNo) || drawNo < 1)) {
     return NextResponse.json({ error: 'Номер тиража должен быть положительным целым числом' }, { status: 400 })
