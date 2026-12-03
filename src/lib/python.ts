@@ -28,7 +28,11 @@ export function runEngine(args: string[], timeoutMs = 60_000): Promise<Record<st
     })
     let out = ''
     let err = ''
-    const timer = setTimeout(() => child.kill(), timeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill()
+    }, timeoutMs)
     child.stdout.setEncoding('utf-8')
     child.stderr.setEncoding('utf-8')
     child.stdout.on('data', (c: string) => { out += c })
@@ -41,9 +45,10 @@ export function runEngine(args: string[], timeoutMs = 60_000): Promise<Record<st
       }).filter(Boolean) as Array<Record<string, unknown>>
       const error = events.find((e) => e.type === 'error')
       const result = events.reverse().find((e) => e.type === 'result')
-      if (error) reject(new Error(String(error.message)))
+      if (timedOut) reject(new Error(`Превышено время ожидания Python-движка (${Math.ceil(timeoutMs / 1000)} с).`))
+      else if (error) reject(new Error(String(error.message)))
       else if (result) resolve(result)
-      else reject(new Error(err.trim().split('\n').slice(-1)[0] || 'движок не вернул результат'))
+      else reject(new Error(err.trim().split('\n').slice(-1)[0] || 'движок завершился без результата'))
     })
   })
 }
