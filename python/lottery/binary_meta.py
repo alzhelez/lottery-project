@@ -347,13 +347,11 @@ def build_diagnostics(model: Mapping, holdout_fraction: float = 0.2) -> dict:
                 "holdout_from": (test_samples[0].get("draw_no") if test_samples else None),
                 "holdout_to": (test_samples[-1].get("draw_no") if test_samples else None),
                 "meta_brier": (
-                    sum(score["brier"] for bit in bit_results
-                        for score in []) if False else
-                    (sum(
-                        (float((bit.get("holdout_brier") or 0)) * int(bit.get("holdout_samples") or 0))
-                        for bit in bit_results
-                    ) / sum(int(bit.get("holdout_samples") or 0) for bit in bit_results)
-                     if any(bit.get("holdout_brier") is not None for bit in bit_results) else None)
+                    sum(float(bit["holdout_brier"]) * int(bit["holdout_samples"])
+                        for bit in bit_results if bit.get("holdout_brier") is not None)
+                    / sum(int(bit["holdout_samples"]) for bit in bit_results
+                          if bit.get("holdout_brier") is not None)
+                    if any(bit.get("holdout_brier") is not None for bit in bit_results) else None
                 ),
                 "meta_bits": bit_results,
                 "base_models": base_result,
