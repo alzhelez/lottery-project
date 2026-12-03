@@ -57,11 +57,9 @@ def make_examples(draws: Sequence[Mapping]) -> dict[str, list[dict]]:
             for key in HYPOTHESES
         }
         actual = _validate_blocks(draw["actual"], label="actual result")
-        domain = draw.get("domain") or [
-            sorted({n for blocks in predictions.values() for n in blocks[b]} |
-                   {n for prior in prior_actuals for n in prior[b]} | set(actual[b]))
-            for b in range(2)
-        ]
+        domain = draw.get("domain")
+        if domain is None:
+            raise ValueError("Each training draw must provide the full candidate domain for both blocks")
         if len(domain) != 2:
             raise ValueError("domain must contain exactly two blocks")
         for block_index in range(2):
