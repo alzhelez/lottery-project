@@ -19,6 +19,21 @@ interface BinaryPrediction {
   rows: Record<string, { bits: string; base_predictions: Record<string, { bits: string }> }>
 }
 interface BinaryForecast { drawNo: number; label: string; blocks: number[][]; masks: string[]; usedRows: number }
+interface BinaryDiagnosticBit {
+  bit: number; trained: boolean; samples: number; holdout_samples: number
+  holdout_brier: number | null; holdout_accuracy: number | null
+  coefficient: number[] | null; intercept: number | null
+}
+interface BinaryDiagnosticGroup {
+  samples: number; holdout_from: number | null; holdout_to: number | null
+  meta_brier: number | null; meta_bits: BinaryDiagnosticBit[]
+  base_models: Record<string, { samples: number; brier: number | null }>
+}
+interface BinaryDiagnostics {
+  trained_through: number | null; holdout_fraction: number
+  meta_brier: number | null; base_brier: Record<string, number | null>
+  rows: Record<string, Record<string, BinaryDiagnosticGroup>>
+}
 
 const METHODS: Record<string, { source: string; title: string }> = {
   'ФП': { source: 'final', title: 'Финальное предсказание' },
@@ -83,6 +98,9 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   const [binaryForecasts, setBinaryForecasts] = useState<BinaryForecast[] | null>(null)
   const [binaryError, setBinaryError] = useState('')
   const [binaryBusy, setBinaryBusy] = useState(false)
+  const [binaryDiagnostics, setBinaryDiagnostics] = useState<BinaryDiagnostics | null>(null)
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
+  const [diagnosticsError, setDiagnosticsError] = useState('')
   const binaryJob = useJob('binary_train', slug, (job) => {
     if (job.status === 'done') setBinaryError('')
     else if (job.status === 'error') setBinaryError(job.error ?? 'Обучение ИИ завершилось с ошибкой.')
@@ -104,6 +122,21 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
     setBinaryError('')
     setBinaryForecasts(null)
     await binaryJob.start({ incremental: true })
+  }
+
+  async function loadBinaryDiagnostics() {
+    setDiagnosticsBusy(true)
+    setDiagnosticsError('')
+    try {
+      const response = await fetch('/api/games/' + slug + '/binary?diagnostics=1', { cache: 'no-store' })
+      const payload = await response.json() as { diagnostics?: BinaryDiagnostics; error?: string }
+      if (!response.ok || !payload.diagnostics) throw new Error(payload.error ?? 'Не удалось получить диагностику модели.')
+      setBinaryDiagnostics(payload.diagnostics)
+    } catch (error) {
+      setDiagnosticsError(error instanceof Error ? error.message : 'Ошибка диагностики модели.')
+    } finally {
+      setDiagnosticsBusy(false)
+    }
   }
 
   async function buildBinaryForecast() {
@@ -310,8 +343,59 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <button className="btn" type="button" onClick={buildBinaryForecast} disabled={binaryBusy || binaryJob.running}>
               {binaryBusy ? 'Рассчитываю…' : 'Построить прогноз на следующий тираж'}
             </button>
+            <button className="btn" type="button" onClick={loadBinaryDiagnostics} disabled={diagnosticsBusy || binaryJob.running}>
+              {diagnosticsBusy ? 'Анализирую…' : 'Диагностика модели'}
+            </button>
           </div>
           {(binaryError || binaryJob.error) && <p className="error" role="alert" data-testid="binary-analysis-error">{binaryError || binaryJob.error}</p>}
+          {diagnosticsError && <p className="error" role="alert">{diagnosticsError}</p>}
+          {binaryDiagnostics && (
+            <div className="binary-forecast-results" data-testid="binary-analysis-diagnostics">
+              <h3>Диагностика метамодели</h3>
+              <p className="muted small">
+                Обучение до тиража №{binaryDiagnostics.trained_through ?? '—'}.
+                Контрольная выборка — последние {Math.round(binaryDiagnostics.holdout_fraction * 100)}% сохранённых примеров.
+                Brier Score ниже — лучше; оценка ИИ рассчитана на отложенной части, не на обучающей.
+              </p>
+              <p>
+                **ИИ, общий Brier:** {binaryDiagnostics.meta_brier == null ? 'недостаточно данных' : binaryDiagnostics.meta_brier.toFixed(4)}
+              </p>
+              <p className="muted small">
+                Базовые гипотезы (walk-forward Brier): {Object.entries(binaryDiagnostics.base_brier).map(([key, value]) =>
+                  '№' + key + ': ' + (value == null ? 'н/д' : value.toFixed(4))).join(' · ')}
+              </p>
+              {Object.entries(binaryDiagnostics.rows).map(([row, installations]) => (
+                <details key={row}>
+                  <summary>{row}</summary>
+                  {Object.entries(installations).map(([installation, group]) => (
+                    <div key={installation}>
+                      <p className="muted small">
+                        {installation}: примеров {group.samples}; контроль {group.holdout_from ?? '—'}–{group.holdout_to ?? '—'};
+                        {' '}Brier ИИ {group.meta_brier == null ? 'н/д' : group.meta_brier.toFixed(4)}
+                      </p>
+                      <p className="muted small">
+                        {group.meta_bits.map(bit =>
+                          'b' + bit.bit + ' ' + (bit.holdout_brier == null ? 'н/д' : bit.holdout_brier.toFixed(3)) +
+                          ' / acc ' + (bit.holdout_accuracy == null ? 'н/д' : (bit.holdout_accuracy * 100).toFixed(0) + '%') +
+                          (bit.trained ? '' : ' (fallback)')).join(' · ')}
+                      </p>
+                      <details>
+                        <summary className="muted small">Коэффициенты битов</summary>
+                        {group.meta_bits.map(bit => (
+                          <p className="muted small" key={bit.bit}>
+                            Бит {bit.bit}: {bit.coefficient
+                              ? 'intercept=' + (bit.intercept ?? 0).toFixed(3) + '; ' +
+                                bit.coefficient.map((value, index) => 'x' + (index + 1) + '=' + value.toFixed(3)).join(', ')
+                              : 'модель не обучена'}
+                          </p>
+                        ))}
+                      </details>
+                    </div>
+                  ))}
+                </details>
+              ))}
+            </div>
+          )}
           {binaryForecasts && (
             <div className="binary-forecast-results" data-testid="binary-analysis-results">
               <h3>Прогнозы на тираж №{binaryForecasts[0]?.drawNo} по гипотезам и ИИ</h3>
