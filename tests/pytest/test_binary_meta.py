@@ -79,6 +79,35 @@ def test_incremental_update_does_not_train_on_restored_masks():
     assert updated["rows"]["ЛМА"]["U2"]["samples"] == 1
 
 
+
+def test_binary_diagnostics_uses_chronological_holdout_and_reports_coefficients():
+    from lottery.binary_meta import build_diagnostics
+
+    events = []
+    for draw_no in range(14689, 14789):
+        rows = {}
+        for index, row in enumerate(ROWS):
+            rows[row] = "".join(
+                "1" if ((draw_no * 5 + index * 3 + bit * 7) % (13 + bit % 3)) < 6 else "0"
+                for bit in range(8)
+            )
+        events.append(DrawEvent(draw_no, installation_for(draw_no), rows))
+
+    model = train_walk_forward(events, start_no=14689)
+    diagnostics = build_diagnostics(model, holdout_fraction=0.2)
+
+    assert diagnostics["trained_through"] == 14788
+    assert diagnostics["holdout_fraction"] == 0.2
+    group = diagnostics["rows"]["ФП"]["U1"]
+    assert group["samples"] > 40
+    assert group["holdout_from"] is not None
+    assert group["meta_brier"] is not None
+    assert len(group["meta_bits"]) == 8
+    assert all(bit["holdout_samples"] > 0 for bit in group["meta_bits"])
+    assert all(bit["coefficient"] is not None for bit in group["meta_bits"])
+    assert group["base_models"]["10"]["brier"] is not None
+
+
 def test_logistic_meta_fit_returns_coefficients_for_both_classes():
     from lottery.binary_meta import _fit_logistic
 
