@@ -94,6 +94,30 @@ export function JournalPanel({ info }: { info: Info }) {
     byNo.get(e.draw_no)!.push(e)
   }
   for (const g of groups) g.items.sort((a, b) => (ORDER.indexOf(a.source) + 9) % 9 - (ORDER.indexOf(b.source) + 9) % 9)
+
+  // Совокупное покрытие: каждый фактический номер должен встретиться хотя бы
+  // в одном проверенном прогнозе любого источника; повторы методов не учитываются.
+  const allByNo = new Map<number, Entry[]>()
+  for (const entry of data.entries) {
+    if (!allByNo.has(entry.draw_no)) allByNo.set(entry.draw_no, [])
+    allByNo.get(entry.draw_no)!.push(entry)
+  }
+  const collectivelyCovered = new Set<number>()
+  for (const [drawNo, items] of allByNo) {
+    const actual = items.find((entry) => entry.status === 'checked' && entry.actual)?.actual
+    if (!actual?.length) continue
+    const union = actual.map(() => new Set<number>())
+    for (const entry of items) {
+      if (entry.status !== 'checked') continue
+      entry.numbers.forEach((block, index) => {
+        if (union[index]) for (const number of block) union[index].add(number)
+      })
+    }
+    if (actual.every((block, index) => block.every((number) => union[index]?.has(number)))) {
+      collectivelyCovered.add(drawNo)
+    }
+  }
+  const collectiveDrawCount = allByNo.size
   // фильтр — по всем источникам списка, включая те, что есть только в анализе за период
   const chips = ORDER.filter((s) => data.entries.some((e) => e.source === s))
     .map((s) => [s, data.entries.find((e) => e.source === s)!.source_title])
@@ -191,6 +215,10 @@ export function JournalPanel({ info }: { info: Info }) {
               вместе они учтены в «Статистике».
             </p>
           )}
+          <p className="note" data-testid="journal-collective-summary">
+            Полностью угадано с учётом разных методов: <b>{collectivelyCovered.size} из {collectiveDrawCount}</b> тиражей.
+            Повторяющиеся числа разных прогнозов учитываются один раз.
+          </p>
           <div className="run-bar">
             {[['all', 'Все'], ...chips].map(([k, label]) => (
               <button key={k} className={`chip ${source === k ? 'on' : ''}`} onClick={() => setSource(k)}>{label}</button>
@@ -212,13 +240,14 @@ export function JournalPanel({ info }: { info: Info }) {
                     const status = g.items.some((e) => e.status === 'pending') ? 'pending'
                       : g.items.some((e) => e.status === 'checked') ? 'checked' : head.status
                     const rows = [
-                      <tr key={`g${g.no}`} className="group-row" data-testid="journal-draw" aria-expanded={open}
+                      <tr key={`g${g.no}`} className={`group-row ${collectivelyCovered.has(g.no) ? 'collective-hit' : ''}`} data-testid="journal-draw" data-collective-hit={collectivelyCovered.has(g.no)} aria-expanded={open}
                         onClick={() => toggle(g.no)}>
                         <td>
                           <span className="caret">{open ? '▾' : '▸'}</span> №{g.no}
                           {head.mechanism && <span className="sub">{head.mechanism === 'L' ? 'лототрон' : 'ГСЧ'}</span>}
                           {head.draw_date && <span className="sub">тираж {head.draw_date}</span>}
                           <span className="sub">{STATUS[status]}</span>
+                          {collectivelyCovered.has(g.no) && <span className="sub">полностью угадано совокупностью методов</span>}
                         </td>
                         <td>{g.items.length} {plural(g.items.length, 'источник', 'источника', 'источников')}
                           <span className="sub">{g.items.map((e) => e.source_title).join(', ')}</span></td>

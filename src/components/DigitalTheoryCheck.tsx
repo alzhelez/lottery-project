@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { BlockBalls } from './Balls'
+import { useJob } from './useJob'
 
 interface Forecast { source: string; numbers: number[][] }
 interface NextPayload {
@@ -13,6 +14,26 @@ interface NextPayload {
 interface ParsedRow { short: string; title: string; source: string; masks: string[] }
 interface ResultRow { short: string; title: string; slots: Array<Array<number | null>>; missing?: boolean }
 interface TheoryResult { drawNo: number | null; rows: ResultRow[]; blocks: number[][]; repeated: number[][]; missing: string[] }
+interface BinaryPrediction {
+  draw_no: number
+  rows: Record<string, { bits: string; base_predictions: Record<string, { bits: string }> }>
+}
+interface BinaryForecast { drawNo: number; label: string; blocks: number[][]; masks: string[]; usedRows: number }
+interface BinaryDiagnosticBit {
+  bit: number; trained: boolean; samples: number; holdout_samples: number
+  holdout_brier: number | null; holdout_accuracy: number | null
+  coefficient: number[] | null; intercept: number | null
+}
+interface BinaryDiagnosticGroup {
+  samples: number; holdout_from: number | null; holdout_to: number | null
+  meta_brier: number | null; meta_bits: BinaryDiagnosticBit[]
+  base_models: Record<string, { samples: number; brier: number | null }>
+}
+interface BinaryDiagnostics {
+  trained_through: number | null; holdout_fraction: number
+  meta_brier: number | null; base_brier: Record<string, number | null>
+  rows: Record<string, Record<string, BinaryDiagnosticGroup>>
+}
 
 const METHODS: Record<string, { source: string; title: string }> = {
   'ФП': { source: 'final', title: 'Финальное предсказание' },
@@ -29,6 +50,21 @@ const METHODS: Record<string, { source: string; title: string }> = {
 }
 
 const EXAMPLE = 'ФП\t1010/0000\nЛМА\t1010/0001\nКМ\t0000/0010\nПиХ\t0100/0000\nРБ\t1010/0000\nЗС\t1100/0010\nНВ\t0010/1000\nФП2\t1000/0000\nКМ2\t1000/0000\nРБ2\t1000/0000\nНВ2\t0100/0000'
+
+
+const BINARY_ROWS = [
+  { short: 'ФП', source: 'final' }, { short: 'ЛМА', source: 'analysis_best' },
+  { short: 'КМ', source: 'analysis_consensus' }, { short: 'ПиХ', source: 'chaos' },
+  { short: 'РБ', source: 'godmode' }, { short: 'ЗС', source: 'golden' },
+  { short: 'НВ', source: 'least' }, { short: 'ФП2', source: 'final_v2' },
+  { short: 'КМ2', source: 'consensus_v2' }, { short: 'РБ2', source: 'godmode_v2' },
+  { short: 'НВ2', source: 'least_v2' },
+]
+const BINARY_METHODS = [
+  { key: '5', label: 'Гипотеза №5' }, { key: '7', label: 'Гипотеза №7' },
+  { key: '10', label: 'Гипотеза №10' }, { key: '12', label: 'Гипотеза №12' },
+  { key: '14', label: 'Гипотеза №14' }, { key: 'meta', label: 'ИИ — метамодель' },
+]
 
 function parseRows(raw: string): ParsedRow[] {
   const rows: ParsedRow[] = []
@@ -57,6 +93,105 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   const [result, setResult] = useState<TheoryResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [startNo, setStartNo] = useState('14689')
+  const [allArchive, setAllArchive] = useState(false)
+  const [binaryForecasts, setBinaryForecasts] = useState<BinaryForecast[] | null>(null)
+  const [binaryError, setBinaryError] = useState('')
+  const [binaryBusy, setBinaryBusy] = useState(false)
+  const [binaryDiagnostics, setBinaryDiagnostics] = useState<BinaryDiagnostics | null>(null)
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
+  const [diagnosticsError, setDiagnosticsError] = useState('')
+  const binaryJob = useJob('binary_train', slug, (job) => {
+    if (job.status === 'done') setBinaryError('')
+    else if (job.status === 'error') setBinaryError(job.error ?? 'Обучение ИИ завершилось с ошибкой.')
+  })
+
+
+  async function trainBinary() {
+    setBinaryError('')
+    setBinaryForecasts(null)
+    setBinaryDiagnostics(null)
+    const value = Number(startNo)
+    if (!allArchive && (!Number.isInteger(value) || value < 1)) {
+      setBinaryError('Укажите корректный номер начального тиража.')
+      return
+    }
+    await binaryJob.start({ ...(allArchive ? {} : { start_no: value }), all_archive: allArchive })
+  }
+
+  async function updateBinary() {
+    setBinaryError('')
+    setBinaryForecasts(null)
+    setBinaryDiagnostics(null)
+    await binaryJob.start({ incremental: true })
+  }
+
+  async function loadBinaryDiagnostics() {
+    setDiagnosticsBusy(true)
+    setDiagnosticsError('')
+    try {
+      const response = await fetch('/api/games/' + slug + '/binary?diagnostics=1', { cache: 'no-store' })
+      const payload = await response.json() as { diagnostics?: BinaryDiagnostics; error?: string }
+      if (!response.ok || !payload.diagnostics) throw new Error(payload.error ?? 'Не удалось получить диагностику модели.')
+      setBinaryDiagnostics(payload.diagnostics)
+    } catch (error) {
+      setDiagnosticsError(error instanceof Error ? error.message : 'Ошибка диагностики модели.')
+    } finally {
+      setDiagnosticsBusy(false)
+    }
+  }
+
+  async function buildBinaryForecast() {
+    setBinaryBusy(true)
+    setBinaryError('')
+    setBinaryForecasts(null)
+    try {
+      const nextResponse = await fetch('/api/games/' + slug + '/next', { cache: 'no-store' })
+      if (!nextResponse.ok) throw new Error('Не удалось получить прогнозы методов на следующий тираж.')
+      const nextData = await nextResponse.json() as NextPayload & { draw_no?: number | null }
+      if (!nextData.draw_no) throw new Error('Не удалось определить номер следующего тиража.')
+      const response = await fetch('/api/games/' + slug + '/binary?draw_no=' + nextData.draw_no, { cache: 'no-store' })
+      const payload = await response.json() as { result?: BinaryPrediction; error?: string }
+      if (!response.ok || !payload.result) throw new Error(payload.error ?? 'Не удалось построить прогноз ИИ.')
+      const forecasts = new Map<string, number[][]>()
+      for (const item of [...(nextData.sources ?? []), ...(nextData.archive ?? []), ...(nextData.v2 ?? [])]) {
+        if (item?.source && Array.isArray(item.numbers)) forecasts.set(item.source, item.numbers)
+      }
+      if (nextData.least?.numbers) forecasts.set('least', nextData.least.numbers)
+      const outputs = BINARY_METHODS.map((method) => {
+        const blocks = [new Set<number>(), new Set<number>()]
+        const masks: string[] = []
+        let usedRows = 0
+        for (const row of BINARY_ROWS) {
+          const numbers = forecasts.get(row.source)
+          const prediction = payload.result!.rows[row.short]
+          const mask = method.key === 'meta' ? prediction?.bits : prediction?.base_predictions?.[method.key]?.bits
+          if (!numbers || !mask || numbers.length !== 2 || numbers[0]?.length !== 4 ||
+              numbers[1]?.length !== 4 || mask.length !== 8) {
+            masks.push(row.short + ': нет данных')
+            continue
+          }
+          usedRows++
+          masks.push(row.short + ': ' + mask.slice(0, 4) + '/' + mask.slice(4))
+          for (let block = 0; block < 2; block++) {
+            const ordered = [...numbers[block]].sort((a, b) => a - b)
+            for (let bit = 0; bit < 4; bit++) if (mask[block * 4 + bit] === '1') blocks[block].add(ordered[bit])
+          }
+        }
+        return { drawNo: payload.result!.draw_no, label: method.label,
+          blocks: blocks.map((block) => [...block].sort((a, b) => a - b)), masks, usedRows }
+      })
+      if (outputs.every((item) => item.usedRows === 0)) {
+        throw new Error('Нет подходящих прогнозов формата 4/4. Для бинарного анализа нужны два блока по четыре числа у методов.')
+      }
+      setBinaryForecasts(outputs)
+    } catch (error) {
+      setBinaryError(error instanceof Error ? error.message : 'Не удалось построить бинарный прогноз.')
+    } finally {
+      setBinaryBusy(false)
+    }
+  }
+
 
   async function process() {
     setBusy(true)
@@ -162,6 +297,123 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             </div>
           </section>
         )}
+        <section className="binary-analysis" data-testid="binary-analysis">
+          <h3>Бинарный анализ</h3>
+          <p className="muted small">
+            Пять гипотез строят отдельные прогнозы масок для 11 методов. ИИ обучается на исторических масках
+            в режиме walk-forward: для каждого тиража используются только данные до него.
+          </p>
+          <div className="binary-training-controls">
+            <label>
+              Начальный тираж обучения
+              <input className="input" type="number" min="1" value={startNo}
+                disabled={allArchive || binaryJob.running}
+                onChange={(event) => setStartNo(event.target.value)} />
+            </label>
+            <label className="binary-archive-option">
+              <input type="checkbox" checked={allArchive} disabled={binaryJob.running}
+                onChange={(event) => setAllArchive(event.target.checked)} />
+              Весь доступный архив
+            </label>
+            <button className="btn" type="button" onClick={trainBinary} disabled={binaryJob.running}>
+              {binaryJob.running ? 'Обучение ИИ…' : 'Обучить ИИ'}
+            </button>
+            <button className="btn" type="button" onClick={updateBinary} disabled={binaryJob.running}>
+              {binaryJob.running ? 'Обновление ИИ…' : 'Дообучить ИИ'}
+            </button>
+            {binaryJob.running && <span className="muted small">
+              {String(binaryJob.job?.progress?.stage ?? 'Подготовка')}: {String(binaryJob.job?.progress?.done ?? 0)}
+              {' из '}{String(binaryJob.job?.progress?.total ?? '…')}
+            </span>}
+            {binaryJob.job?.status === 'done' && (() => {
+              const summary = binaryJob.job.result?.binary_model as Record<string, unknown> | undefined
+              return <span className="muted small">
+                Модель обучена до тиража №{String(summary?.last_no ?? '')}. Восстановлено масок: {String(summary?.restored_cells ?? 0)};
+                {' '}не удалось восстановить: {String(summary?.unresolved_cells ?? 0)}.
+              </span>
+            })()}
+          </div>
+          <p className="muted small">
+            «Дообучить ИИ» использует сохранённую модель и добавляет только новые тиражи после контрольного номера.
+            Если модель ещё не обучалась, сначала нажмите «Обучить ИИ».
+          </p>
+          <p className="muted small">
+            По умолчанию обучение начинается с тиража №14689. До него установки отличались от текущих;
+            режим «весь архив» включает старый период отдельно, не смешивая его с U1/U2.
+          </p>
+          <div className="modal-actions">
+            <button className="btn" type="button" onClick={buildBinaryForecast} disabled={binaryBusy || binaryJob.running}>
+              {binaryBusy ? 'Рассчитываю…' : 'Построить прогноз на следующий тираж'}
+            </button>
+            <button className="btn" type="button" onClick={loadBinaryDiagnostics} disabled={diagnosticsBusy || binaryJob.running}>
+              {diagnosticsBusy ? 'Анализирую…' : 'Диагностика модели'}
+            </button>
+          </div>
+          {(binaryError || binaryJob.error) && <p className="error" role="alert" data-testid="binary-analysis-error">{binaryError || binaryJob.error}</p>}
+          {diagnosticsError && <p className="error" role="alert">{diagnosticsError}</p>}
+          {binaryDiagnostics && (
+            <div className="binary-forecast-results" data-testid="binary-analysis-diagnostics">
+              <h3>Диагностика метамодели</h3>
+              <p className="muted small">
+                Обучение до тиража №{binaryDiagnostics.trained_through ?? '—'}.
+                Контрольная выборка — последние {Math.round(binaryDiagnostics.holdout_fraction * 100)}% сохранённых примеров.
+                Brier Score ниже — лучше; оценка ИИ рассчитана на отложенной части, не на обучающей.
+              </p>
+              <p>
+                <strong>ИИ, общий Brier:</strong> {binaryDiagnostics.meta_brier == null ? 'недостаточно данных' : binaryDiagnostics.meta_brier.toFixed(4)}
+              </p>
+              <p className="muted small">
+                Базовые гипотезы (walk-forward Brier): {Object.entries(binaryDiagnostics.base_brier).map(([key, value]) =>
+                  '№' + key + ': ' + (value == null ? 'н/д' : value.toFixed(4))).join(' · ')}
+              </p>
+              {Object.entries(binaryDiagnostics.rows).map(([row, installations]) => (
+                <details key={row}>
+                  <summary>{row}</summary>
+                  {Object.entries(installations).map(([installation, group]) => (
+                    <div key={installation}>
+                      <p className="muted small">
+                        {installation}: примеров {group.samples}; контроль {group.holdout_from ?? '—'}–{group.holdout_to ?? '—'};
+                        {' '}Brier ИИ {group.meta_brier == null ? 'н/д' : group.meta_brier.toFixed(4)}
+                      </p>
+                      <p className="muted small">
+                        {group.meta_bits.map(bit =>
+                          'b' + bit.bit + ' ' + (bit.holdout_brier == null ? 'н/д' : bit.holdout_brier.toFixed(3)) +
+                          ' / acc ' + (bit.holdout_accuracy == null ? 'н/д' : (bit.holdout_accuracy * 100).toFixed(0) + '%') +
+                          (bit.trained ? '' : ' (fallback)')).join(' · ')}
+                      </p>
+                      <details>
+                        <summary className="muted small">Коэффициенты битов</summary>
+                        {group.meta_bits.map(bit => (
+                          <p className="muted small" key={bit.bit}>
+                            Бит {bit.bit}: {bit.coefficient
+                              ? 'intercept=' + (bit.intercept ?? 0).toFixed(3) + '; ' +
+                                bit.coefficient.map((value, index) => 'x' + (index + 1) + '=' + value.toFixed(3)).join(', ')
+                              : 'модель не обучена'}
+                          </p>
+                        ))}
+                      </details>
+                    </div>
+                  ))}
+                </details>
+              ))}
+            </div>
+          )}
+          {binaryForecasts && (
+            <div className="binary-forecast-results" data-testid="binary-analysis-results">
+              <h3>Прогнозы на тираж №{binaryForecasts[0]?.drawNo} по гипотезам и ИИ</h3>
+              {binaryForecasts.map((forecast) => (
+                <div className="binary-forecast-row" key={forecast.label}>
+                  <b>{forecast.label}</b>
+                  <BlockBalls blocks={forecast.blocks} tone="plain" size="md" />
+                  <details>
+                    <summary className="muted small">Маски по рядам ({forecast.usedRows} из 11)</summary>
+                    <p className="muted small">{forecast.masks.join(' · ')}</p>
+                  </details>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </dialog>
     </>
   )

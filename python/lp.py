@@ -1822,6 +1822,100 @@ def cmd_info(args) -> None:
         say(f"{info['title']}: тиражи не загружены")
 
 
+def cmd_binary_train(args) -> None:
+    """Обучить бинарную метамодель на строго walk-forward истории прогнозов."""
+    from lottery.binary_analysis import events_from_history, restore_missing_events
+    from lottery.binary_meta import train_walk_forward, update_walk_forward
+    from lottery.fsutil import write_text
+    from lottery.games import results_dir
+    from lottery.history import load as load_history
+
+    history = load_history(args.game)
+    if not history:
+        raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
+    events = restore_missing_events(events_from_history(history))
+    if not events or not any(value is not None for event in events for value in event.rows.values()):
+        raise SystemExit("Нет совместимых прогнозов формата 4/4. Бинарный анализ требует два блока по четыре числа.")
+    start_no = args.start_no or (min(event.draw_no for event in events) if args.all_archive else 14689)
+    if args.all_archive:
+        start_no = min(event.draw_no for event in events)
+    if not any(event.draw_no >= start_no for event in events):
+        raise SystemExit(f"Нет данных для обучения с тиража №{start_no}.")
+    emit({"type": "progress", "stage": "binary_walk_forward", "done": 0,
+          "total": sum(event.draw_no >= start_no for event in events),
+          "note": f"Обучение с тиража №{start_no}"})
+    progress = lambda done, total: emit({"type": "progress", "stage": "binary_incremental" if args.incremental else "binary_walk_forward",
+                                              "done": done, "total": total})
+    if args.incremental:
+        try:
+            existing_model = json.loads((results_dir(args.game) / "binary_meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise SystemExit("Сначала выполните полное обучение ИИ — сохранённая модель не найдена.")
+        model = update_walk_forward(existing_model, events, progress=progress)
+    else:
+        model = train_walk_forward(events, start_no=start_no, progress=progress)
+    model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
+                  "history_last_no": max(event.draw_no for event in events)})
+    target = results_dir(args.game) / "binary_meta.json"
+    write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
+    emit({"type": "result", "binary_model": {
+        "path": str(target), "start_no": model["start_no"], "last_no": model["last_no"],
+        "draws": model["draws"], "restored_cells": model["restored_cells"],
+        "unresolved_cells": model["unresolved_cells"], "trained_at": model["trained_at"],
+        "rows": {row: {installation: {"samples": item["samples"],
+                                  "trained_bits": sum(v is not None for v in item["models"].values())}
+                       for installation, item in installations.items()}
+                 for row, installations in model["rows"].items()},
+    }})
+    say(f"Бинарная метамодель обучена: {model['draws']} тиражей, №{model['start_no']}–{model['last_no']}.")
+
+
+
+def cmd_binary_diagnostics(args) -> None:
+    """Return holdout quality, base-model calibration and fitted coefficients."""
+    from lottery.binary_meta import build_diagnostics
+    from lottery.games import results_dir
+
+    model_path = results_dir(args.game) / "binary_meta.json"
+    try:
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Бинарная метамодель ещё не обучена.")
+    diagnostics = build_diagnostics(model, holdout_fraction=args.holdout)
+    emit({"type": "result", "binary_diagnostics": diagnostics})
+    say(f"Диагностика бинарной метамодели: обучение до тиража №{diagnostics.get('trained_through')}.")
+
+
+def cmd_binary_predict(args) -> None:
+    """Сформировать прогноз масок на будущий тираж по сохранённой метамодели."""
+    from lottery.binary_analysis import events_from_history, installation_for, restore_missing_events
+    from lottery.binary_meta import predict_meta
+    from lottery.games import results_dir
+    from lottery.history import load as load_history
+
+    history = load_history(args.game)
+    if not history:
+        raise SystemExit("История прогнозов ещё не построена.")
+    model_path = results_dir(args.game) / "binary_meta.json"
+    try:
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Бинарная метамодель ещё не обучена. Нажмите «Обучить ИИ».")
+    events = restore_missing_events(events_from_history(history))
+    if not events:
+        raise SystemExit("В истории нет совместимых цифровых прогнозов.")
+    target_draw = args.draw_no or (max(event.draw_no for event in events) + 1)
+    if target_draw <= max(event.draw_no for event in events):
+        raise SystemExit("Прогноз можно строить только на будущий тираж, отсутствующий в истории.")
+    installation = installation_for(target_draw)
+    if installation == "LEGACY":
+        raise SystemExit("Для тиражей до №14689 действует старая конфигурация установок.")
+    result = predict_meta(events, target_draw, installation, model)
+    result["trained_through"] = model.get("last_no")
+    result["trained_from"] = model.get("start_no")
+    emit({"type": "result", "binary_prediction": result})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Движок анализа лотерей")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1842,6 +1936,17 @@ def main() -> None:
     p.add_argument("--game", required=True)
     p = sub.add_parser("retrain", help="полное walk-forward переобучение после первых 200 тиражей")
     p.add_argument("--game", required=True)
+    p = sub.add_parser("binary-train", help="обучение бинарной метамодели walk-forward")
+    p.add_argument("--game", required=True)
+    p.add_argument("--start-no", type=int, help="начальный номер тиража (по умолчанию 14689)")
+    p.add_argument("--all-archive", action="store_true", help="обучать на всём архиве, включая старый период")
+    p.add_argument("--incremental", action="store_true", help="добавить только новые тиражи к сохранённой модели")
+    p = sub.add_parser("binary-predict", help="прогноз бинарных масок на следующий тираж")
+    p.add_argument("--game", required=True)
+    p.add_argument("--draw-no", type=int, help="номер будущего тиража")
+    p = sub.add_parser("binary-diagnostics", help="диагностика качества бинарной метамодели")
+    p.add_argument("--game", required=True)
+    p.add_argument("--holdout", type=float, default=0.2, help="доля последних примеров для контрольной выборки")
     p = sub.add_parser("repeats", help="повторы по позициям выпадения: все задержки и сдвиги")
     p.add_argument("--game", required=True)
     p = sub.add_parser("chaos", help="порядок из хаоса: динамика тиражей отдельно по лототрону и ГСЧ")
@@ -1916,6 +2021,7 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
+                "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
                 "rules": cmd_rules, "nextdraw": cmd_nextdraw, "chaos": cmd_chaos, "archive": cmd_archive,

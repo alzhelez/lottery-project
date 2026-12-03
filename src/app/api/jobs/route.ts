@@ -6,9 +6,9 @@ export const dynamic = 'force-dynamic'
 
 const KINDS: JobKind[] = [
   'fetch', 'scan', 'analyze', 'godmode', 'auto', 'rules',
-  'chaos', 'godmode_all', 'retro', 'archive', 'reset', 'retrain'
+  'chaos', 'godmode_all', 'retro', 'archive', 'reset', 'retrain', 'binary_train'
 ]
-const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset', 'retrain']
+const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset', 'retrain', 'binary_train']
 
 function parse(kind: unknown, game: unknown): { kind: JobKind; game: string | null } | string {
   if (!KINDS.includes(kind as JobKind)) return 'Неизвестный тип задачи'
@@ -52,6 +52,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Период анализа — 1, 3, 7, 14 или 30 дней' }, { status: 400 })
     }
     params.days = days
+  }
+  if (p.kind === 'binary_train') {
+    const startNo = body.start_no == null ? undefined : Number(body.start_no)
+    if (startNo != null && (!Number.isInteger(startNo) || startNo < 1)) {
+      return NextResponse.json({ error: 'Начальный тираж должен быть положительным целым числом' }, { status: 400 })
+    }
+    params.start_no = startNo
+    params.all_archive = body.all_archive === true
+    params.incremental = body.incremental === true
   }
   if (p.kind === 'reset') {
     if (body.clear === true) {

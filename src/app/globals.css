@@ -383,3 +383,19 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .digital-mask-output { display: inline-flex; align-items: center; gap: .45rem; }
 .digital-mask-block { display: inline-flex; align-items: center; gap: .32rem; }
 .digital-mask-empty { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; color: var(--muted); font-weight: 600; }
+
+/* Совокупное угадывание в журнале: мягкая подсветка без изменения статуса прогноза. */
+tr.collective-hit { background: var(--tint-accent); }
+tr.collective-hit > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Бинарный анализ и обучение метамодели */
+.binary-analysis { margin-top: 1.4rem; border-top: 1px solid var(--line-soft); padding-top: 1rem; }
+.binary-training-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .8rem 0; }
+.binary-training-controls > label:first-child { display: grid; gap: .3rem; min-width: 12rem; }
+.binary-training-controls .input { max-width: 13rem; }
+.binary-archive-option { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; }
+.binary-forecast-results { display: grid; gap: .7rem; margin-top: 1rem; }
+.binary-forecast-row { display: grid; gap: .45rem; padding: .8rem; border: 1px solid var(--line-soft); border-radius: var(--radius-s); }
+.binary-forecast-row details { border-top: 1px solid var(--line-soft); padding-top: .4rem; }
+.binary-forecast-row summary { cursor: pointer; }
+@media (max-width: 680px) { .binary-training-controls { align-items: stretch; flex-direction: column; } .binary-training-controls .input { max-width: none; } }
