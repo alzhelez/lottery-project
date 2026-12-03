@@ -110,6 +110,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   async function trainBinary() {
     setBinaryError('')
     setBinaryForecasts(null)
+    setBinaryDiagnostics(null)
     const value = Number(startNo)
     if (!allArchive && (!Number.isInteger(value) || value < 1)) {
       setBinaryError('Укажите корректный номер начального тиража.')
@@ -121,6 +122,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   async function updateBinary() {
     setBinaryError('')
     setBinaryForecasts(null)
+    setBinaryDiagnostics(null)
     await binaryJob.start({ incremental: true })
   }
 
@@ -358,7 +360,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
                 Brier Score ниже — лучше; оценка ИИ рассчитана на отложенной части, не на обучающей.
               </p>
               <p>
-                **ИИ, общий Brier:** {binaryDiagnostics.meta_brier == null ? 'недостаточно данных' : binaryDiagnostics.meta_brier.toFixed(4)}
+                <strong>ИИ, общий Brier:</strong> {binaryDiagnostics.meta_brier == null ? 'недостаточно данных' : binaryDiagnostics.meta_brier.toFixed(4)}
               </p>
               <p className="muted small">
                 Базовые гипотезы (walk-forward Brier): {Object.entries(binaryDiagnostics.base_brier).map(([key, value]) =>
