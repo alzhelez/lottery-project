@@ -73,6 +73,6 @@ def test_prediction_returns_four_numbers_per_independent_block():
 
 def test_invalid_hypothesis_block_shape_is_rejected():
     draw = _draw(1)
-    draw["predictions"]["5"][1] = [11, 12, 13]
-    with pytest.raises(ValueError, match="four unique numbers"):
+    draw["predictions"]["5"][1] = [11, 12, 12]
+    with pytest.raises(ValueError, match="duplicate numbers"):
         make_examples([draw])
