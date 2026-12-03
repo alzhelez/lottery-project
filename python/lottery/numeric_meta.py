@@ -12,14 +12,17 @@ HYPOTHESES = ("5", "7", "10", "12", "14")
 PICKS_PER_BLOCK = 4
 
 
-def _validate_blocks(blocks: Sequence[Sequence[int]], *, label: str) -> list[list[int]]:
+def _validate_blocks(blocks: Sequence[Sequence[int]], *, label: str,
+                     exact_four: bool = False) -> list[list[int]]:
     if len(blocks) != 2:
         raise ValueError(f"{label}: expected exactly two blocks")
     result: list[list[int]] = []
     for index, block in enumerate(blocks):
         values = [int(value) for value in block]
-        if len(values) != PICKS_PER_BLOCK or len(set(values)) != PICKS_PER_BLOCK:
-            raise ValueError(f"{label}: block {index + 1} must contain four unique numbers")
+        if len(set(values)) != len(values):
+            raise ValueError(f"{label}: block {index + 1} contains duplicate numbers")
+        if exact_four and len(values) != PICKS_PER_BLOCK:
+            raise ValueError(f"{label}: block {index + 1} must contain exactly four numbers")
         result.append(sorted(values))
     return result
 
@@ -56,7 +59,7 @@ def make_examples(draws: Sequence[Mapping]) -> dict[str, list[dict]]:
             key: _validate_blocks(draw["predictions"][key], label=f"hypothesis {key}")
             for key in HYPOTHESES
         }
-        actual = _validate_blocks(draw["actual"], label="actual result")
+        actual = _validate_blocks(draw["actual"], label="actual result", exact_four=True)
         domain = draw.get("domain")
         if domain is None:
             raise ValueError("Each training draw must provide the full candidate domain for both blocks")
