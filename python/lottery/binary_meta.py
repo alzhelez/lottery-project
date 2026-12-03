@@ -252,6 +252,128 @@ def update_walk_forward(existing_model: Mapping, events: Sequence[DrawEvent],
     return model
 
 
+
+def build_diagnostics(model: Mapping, holdout_fraction: float = 0.2) -> dict:
+    """Summarize calibration and coefficients without scoring on training targets.
+
+    Meta-model Brier scores use a chronological tail holdout: models are fitted
+    on the earlier stored examples and evaluated only on later examples.
+    Base-hypothesis Brier scores use their already walk-forward predictions.
+    """
+    if model.get("version") != MODEL_VERSION:
+        raise ValueError("Unsupported or missing meta-model version")
+    if not 0.05 <= holdout_fraction <= 0.4:
+        raise ValueError("holdout_fraction must be between 0.05 and 0.4")
+
+    calibration_by_key: dict[tuple[str, str], list[Mapping]] = defaultdict(list)
+    for record in model.get("calibration") or []:
+        calibration_by_key[(str(record.get("row")), str(record.get("installation")))].append(record)
+
+    rows_result: dict[str, dict] = {}
+    all_meta_scores: list[float] = []
+    all_base_scores: dict[str, list[float]] = defaultdict(list)
+    for row, installations in (model.get("rows") or {}).items():
+        rows_result[row] = {}
+        for installation, item in installations.items():
+            examples = sorted(item.get("examples") or [], key=lambda sample: int(sample.get("draw_no", 0)))
+            split = int(len(examples) * (1.0 - holdout_fraction))
+            train_samples, test_samples = examples[:split], examples[split:]
+            bit_results = []
+            for bit in range(BITS):
+                fitted = _fit_logistic(train_samples, bit) if len(train_samples) >= 40 else None
+                scores = []
+                if fitted and test_samples:
+                    for sample in test_samples:
+                        features = sample.get("features") or []
+                        if len(features) != len(fitted["coef"]):
+                            continue
+                        probability = _sigmoid(
+                            float(fitted["intercept"]) +
+                            sum(float(weight) * float(value)
+                                for weight, value in zip(fitted["coef"], features))
+                        )
+                        actual = int(str(sample["actual"])[bit])
+                        scores.append({
+                            "brier": (probability - actual) ** 2,
+                            "correct": int((probability >= 0.5) == bool(actual)),
+                            "actual": actual,
+                        })
+                brier = sum(score["brier"] for score in scores) / len(scores) if scores else None
+                accuracy = sum(score["correct"] for score in scores) / len(scores) if scores else None
+                if brier is not None:
+                    all_meta_scores.extend(score["brier"] for score in scores)
+                bit_results.append({
+                    "bit": bit + 1,
+                    "trained": item.get("models", {}).get(str(bit)) is not None,
+                    "samples": len(examples),
+                    "holdout_samples": len(scores),
+                    "holdout_brier": brier,
+                    "holdout_accuracy": accuracy,
+                    "positive_rate": (
+                        sum(int(str(sample["actual"])[bit]) for sample in examples) / len(examples)
+                        if examples else None
+                    ),
+                    "coefficient": (item.get("models", {}).get(str(bit)) or {}).get("coef"),
+                    "intercept": (item.get("models", {}).get(str(bit)) or {}).get("intercept"),
+                })
+
+            base_result = {}
+            records = sorted(calibration_by_key[(row, installation)],
+                             key=lambda record: int(record.get("draw_no", 0)))
+            for method in CALIBRATION_MODELS:
+                per_bit = []
+                method_scores = []
+                for bit in range(BITS):
+                    squared = []
+                    for record in records:
+                        probs = (record.get("probabilities") or {}).get(method) or []
+                        actual = validate_value(record.get("actual"))
+                        if len(probs) != BITS or actual is None:
+                            continue
+                        squared.append((float(probs[bit]) - int(actual[bit])) ** 2)
+                    value = sum(squared) / len(squared) if squared else None
+                    per_bit.append({"bit": bit + 1, "brier": value, "samples": len(squared)})
+                    if value is not None:
+                        method_scores.extend(squared)
+                base_result[method] = {
+                    "samples": len(records),
+                    "brier": sum(method_scores) / len(method_scores) if method_scores else None,
+                    "per_bit": per_bit,
+                }
+                all_base_scores[method].extend(method_scores)
+
+            rows_result[row][installation] = {
+                "samples": len(examples),
+                "holdout_from": (test_samples[0].get("draw_no") if test_samples else None),
+                "holdout_to": (test_samples[-1].get("draw_no") if test_samples else None),
+                "meta_brier": (
+                    sum(score["brier"] for bit in bit_results
+                        for score in []) if False else
+                    (sum(
+                        (float((bit.get("holdout_brier") or 0)) * int(bit.get("holdout_samples") or 0))
+                        for bit in bit_results
+                    ) / sum(int(bit.get("holdout_samples") or 0) for bit in bit_results)
+                     if any(bit.get("holdout_brier") is not None for bit in bit_results) else None)
+                ),
+                "meta_bits": bit_results,
+                "base_models": base_result,
+            }
+
+    return {
+        "version": MODEL_VERSION,
+        "trained_from": model.get("start_no"),
+        "trained_through": model.get("last_no"),
+        "draws": model.get("draws", 0),
+        "holdout_fraction": holdout_fraction,
+        "meta_brier": sum(all_meta_scores) / len(all_meta_scores) if all_meta_scores else None,
+        "base_brier": {
+            method: (sum(scores) / len(scores) if scores else None)
+            for method, scores in all_base_scores.items()
+        },
+        "rows": rows_result,
+    }
+
+
 def _sigmoid(value: float) -> float:
     if value >= 0:
         z = exp(-value)
