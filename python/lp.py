@@ -1901,15 +1901,28 @@ def cmd_binary_predict(args) -> None:
         model = json.loads(model_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit("Бинарная метамодель ещё не обучена. Нажмите «Обучить ИИ».")
-    events = restore_missing_events(events_from_history(history))
-    if not events:
+    source_events = events_from_history(history)
+    if not source_events:
         raise SystemExit("В истории нет совместимых цифровых прогнозов.")
-    target_draw = args.draw_no or (max(event.draw_no for event in events) + 1)
-    if target_draw <= max(event.draw_no for event in events):
+    latest_draw = max(event.draw_no for event in source_events)
+    target_draw = args.draw_no or (latest_draw + 1)
+    if target_draw <= latest_draw:
         raise SystemExit("Прогноз можно строить только на будущий тираж, отсутствующий в истории.")
     installation = installation_for(target_draw)
     if installation == "LEGACY":
         raise SystemExit("Для тиражей до №14689 действует старая конфигурация установок.")
+
+    # Все четыре базовые гипотезы и метамодель при расчёте для target_installation
+    # отбирают только события этой же установки. Восстанавливать пропуски в
+    # LEGACY и в другой установке бессмысленно: это не влияет на прогноз, но
+    # многократно запускает дорогие исторические расчёты на всём архиве.
+    relevant_events = [
+        event for event in source_events
+        if event.installation == installation and event.draw_no < target_draw
+    ]
+    events = restore_missing_events(relevant_events)
+    if not events:
+        raise SystemExit(f"В истории нет совместимых прогнозов для установки {installation}.")
     result = predict_meta(events, target_draw, installation, model)
     result["trained_through"] = model.get("last_no")
     result["trained_from"] = model.get("start_no")
