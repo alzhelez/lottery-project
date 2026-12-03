@@ -1870,6 +1870,22 @@ def cmd_binary_train(args) -> None:
     say(f"Бинарная метамодель обучена: {model['draws']} тиражей, №{model['start_no']}–{model['last_no']}.")
 
 
+
+def cmd_binary_diagnostics(args) -> None:
+    """Return holdout quality, base-model calibration and fitted coefficients."""
+    from lottery.binary_meta import build_diagnostics
+    from lottery.games import results_dir
+
+    model_path = results_dir(args.game) / "binary_meta.json"
+    try:
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Бинарная метамодель ещё не обучена.")
+    diagnostics = build_diagnostics(model, holdout_fraction=args.holdout)
+    emit({"type": "result", "binary_diagnostics": diagnostics})
+    say(f"Диагностика бинарной метамодели: обучение до тиража №{diagnostics.get('trained_through')}.")
+
+
 def cmd_binary_predict(args) -> None:
     """Сформировать прогноз масок на будущий тираж по сохранённой метамодели."""
     from lottery.binary_analysis import events_from_history, installation_for, restore_missing_events
@@ -1928,6 +1944,9 @@ def main() -> None:
     p = sub.add_parser("binary-predict", help="прогноз бинарных масок на следующий тираж")
     p.add_argument("--game", required=True)
     p.add_argument("--draw-no", type=int, help="номер будущего тиража")
+    p = sub.add_parser("binary-diagnostics", help="диагностика качества бинарной метамодели")
+    p.add_argument("--game", required=True)
+    p.add_argument("--holdout", type=float, default=0.2, help="доля последних примеров для контрольной выборки")
     p = sub.add_parser("repeats", help="повторы по позициям выпадения: все задержки и сдвиги")
     p.add_argument("--game", required=True)
     p = sub.add_parser("chaos", help="порядок из хаоса: динамика тиражей отдельно по лототрону и ГСЧ")
