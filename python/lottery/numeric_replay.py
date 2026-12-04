@@ -92,8 +92,6 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         source: {int(no): value for no, value in zip(item.get("nos") or [], item.get("numbers") or [])}
         for source, item in (history.get("sources") or {}).items()
     }
-    events = restore_missing_events(events_from_history(history))
-    event_by_no = {event.draw_no: event for event in events}
     eligible = [no for no in sorted(draw_nos) if (start_no is None or no >= start_no)]
 
     output: list[dict] = []
@@ -133,8 +131,16 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     if cursor == 0 and eligible:
         fingerprint = _history_prefix_fingerprint(history, eligible[0] - 1)
 
-    event_cursor = sum(event.draw_no < (eligible[cursor] if cursor < len(eligible) else float("inf"))
-                       for event in events)
+    if cursor >= len(eligible):
+        if progress:
+            progress(cursor, len(eligible))
+        return output
+
+    # Avoid rebuilding restored binary events when the saved replay already covers
+    # the complete current history (the common daily "nothing changed" case).
+    events = restore_missing_events(events_from_history(history))
+    event_by_no = {event.draw_no: event for event in events}
+    event_cursor = sum(event.draw_no < eligible[cursor] for event in events)
     prior_by_installation: dict[str, list] = {}
     for event in events[:event_cursor]:
         prior_by_installation.setdefault(event.installation, []).append(event)
