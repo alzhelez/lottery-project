@@ -212,3 +212,25 @@ def test_numeric_replay_checkpoint_accepts_appended_draws(tmp_path):
     assert appended[:len(first)] == first
     assert len(appended) == len(first) + 2
     assert progress[0] == (len(first), len(extended_nos))
+
+
+
+def test_incremental_numeric_update_keeps_old_diagnostics_and_adds_only_new_draws():
+    from lottery.numeric_meta import update_walk_forward
+
+    initial_draws = [_draw(number, "U1" if number % 2 else "U2") for number in range(1, 61)]
+    complete_draws = initial_draws + [
+        _draw(number, "U1" if number % 2 else "U2") for number in range(61, 81)
+    ]
+    model = train_walk_forward(initial_draws, min_train_draws=10, refit_every=5)
+    before = model["diagnostics"]["U1"]["0"]["walk_forward_draws"]
+    updated = update_walk_forward(model, complete_draws, min_train_draws=10, refit_every=5)
+
+    assert updated["last_no"] == 80
+    assert updated["incremental_from"] == 60
+    assert updated["incremental_draws"] == 20
+    assert updated["diagnostics"]["U1"]["0"]["draws"] == 40
+    assert updated["diagnostics"]["U1"]["0"]["walk_forward_draws"] >= before
+    assert updated["diagnostics"]["U1"]["0"]["evaluation_mode"] == "causal_incremental"
+    assert updated["models"]["U1"]["0"] is not None
+    assert updated["models"]["U1"]["1"] is not None
