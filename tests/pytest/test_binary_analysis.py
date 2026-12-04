@@ -163,3 +163,17 @@ def test_prediction_uses_only_latest_50_calibration_records_per_row():
     for row in ROWS:
         assert full.final_predictions[row]["14"].bits == recent.final_predictions[row]["14"].bits
         assert full.final_predictions[row]["14"].bit_probabilities == recent.final_predictions[row]["14"].bit_probabilities
+
+
+
+def test_row_history_window_preserves_1000_valid_transitions_with_sparse_rows():
+    from lottery.binary_analysis import DrawEvent, _adjacent_transitions, _row_history_window
+
+    events = [
+        DrawEvent(no, "U1", {"ФП": "00000000" if no % 3 in (0, 1) else None})
+        for no in range(1, 4001)
+    ]
+    full_transitions = _adjacent_transitions(events, "ФП", "U1")
+    context = _row_history_window(events, "ФП", "U1")
+    assert len(context) > 1001
+    assert _adjacent_transitions(context, "ФП", "U1")[-1000:] == full_transitions[-1000:]
