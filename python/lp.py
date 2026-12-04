@@ -1891,8 +1891,13 @@ def cmd_numeric_train(args) -> None:
         else:
             emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
                   "note": "Обновление коэффициентов по накопленной replay-истории"})
-            model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
-                                       refit_every=args.refit_every)
+            model = train_walk_forward(
+                replay, min_train_draws=args.min_train_draws, refit_every=args.refit_every,
+                progress=lambda done, count, installation, block: emit({
+                    "type": "progress", "stage": "numeric_fit", "done": done, "total": count,
+                    "installation": installation, "block": int(block) + 1,
+                }),
+            )
             model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
                           "replay_draws": len(replay), "refit_every": args.refit_every,
                           "training_mode": "incremental_replay_cache"})
@@ -1911,6 +1916,23 @@ def cmd_numeric_train(args) -> None:
             lock_path.unlink()
         except OSError:
             pass
+
+
+def cmd_numeric_scheduled(args) -> None:
+    """Run incremental numeric updates for selected games from Windows Task Scheduler."""
+    games = args.game or local_slugs()
+    if not games:
+        say("Нет активных игр для числового обучения.")
+        return
+    for game in games:
+        try:
+            cmd_numeric_train(argparse.Namespace(
+                game=game,
+                min_train_draws=args.min_train_draws,
+                refit_every=args.refit_every,
+            ))
+        except SystemExit as exc:
+            say(f"{game}: обучение пропущено — {exc}")
 
 
 def cmd_numeric_diagnostics(args) -> None:
@@ -2125,7 +2147,11 @@ def main() -> None:
     p = sub.add_parser("numeric-train", help="обучение отдельной числовой метамодели")
     p.add_argument("--game", required=True)
     p.add_argument("--min-train-draws", type=int, default=30)
-    p.add_argument("--refit-every", type=int, default=10)
+    p.add_argument("--refit-every", type=int, default=50)
+    p = sub.add_parser("numeric-scheduled", help="ежедневное инкрементальное обучение числовой метамодели")
+    p.add_argument("--game", action="append", help="игра (можно указать несколько раз; по умолчанию — активные игры)")
+    p.add_argument("--min-train-draws", type=int, default=30)
+    p.add_argument("--refit-every", type=int, default=50)
     p = sub.add_parser("numeric-diagnostics", help="диагностика числовой метамодели")
     p.add_argument("--game", required=True)
     p = sub.add_parser("numeric-predict", help="числовой прогноз по пяти гипотезам")
@@ -2217,7 +2243,8 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
-                "numeric-train": cmd_numeric_train, "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,
+                "numeric-train": cmd_numeric_train, "numeric-scheduled": cmd_numeric_scheduled,
+                "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,
                 "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
