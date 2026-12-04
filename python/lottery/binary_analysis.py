@@ -447,15 +447,16 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
             row_names: Iterable[str] = ROWS) -> EngineResult:
     """Predict all rows for one target; target outcomes must not be present in history."""
     prior = [event for event in history if event.draw_no < target_draw]
+    rows_to_predict = tuple(row_names)
     raw: dict[str, dict[str, ModelPrediction]] = {}
     final: dict[str, dict[str, ModelPrediction]] = {}
-    calibration_by_row: dict[str, list[Mapping[str, object]]] = {row: [] for row in row_names}
+    calibration_by_row: dict[str, list[Mapping[str, object]]] = {row: [] for row in rows_to_predict}
     for record in calibration:
         if (int(record.get("draw_no", 0)) < target_draw
                 and record.get("installation") == installation
                 and record.get("row") in calibration_by_row):
             calibration_by_row[str(record["row"])].append(record)
-    for row in row_names:
+    for row in rows_to_predict:
         h10 = hypothesis_10(prior, row, installation)
         h12 = hypothesis_12(prior, row, installation)
         h7 = hypothesis_7(prior, row, installation)
