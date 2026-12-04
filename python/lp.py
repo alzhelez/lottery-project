@@ -1839,6 +1839,19 @@ def cmd_numeric_train(args) -> None:
     target = folder / "numeric_meta.json"
     checkpoint = folder / "numeric_meta_replay_checkpoint.json"
     lock_path = folder / "numeric_meta.lock"
+    progress_path = folder / "numeric_meta.progress.json"
+    last_progress_write = [0.0]
+
+    def report_progress(payload: dict) -> None:
+        emit(payload)
+        if time.time() - last_progress_write[0] >= 1.0 or payload.get("done") == payload.get("total"):
+            try:
+                write_text(progress_path, json.dumps({
+                    **payload, "updated_at": datetime.now().isoformat(timespec="seconds")
+                }, ensure_ascii=False))
+                last_progress_write[0] = time.time()
+            except OSError:
+                pass
 
     # One OS-level lock covers UI jobs, scheduled tasks and manual CLI runs.
     try:
@@ -1863,11 +1876,11 @@ def cmd_numeric_train(args) -> None:
                        "game": args.game}, lock_file)
 
         total = len(history.get("draws", {}).get("nos", []))
-        emit({"type": "progress", "stage": "numeric_replay", "done": 0, "total": total,
-              "note": "Продолжение с контрольной точки, если она существует"})
+        report_progress({"type": "progress", "stage": "numeric_replay", "done": 0, "total": total,
+                         "note": "Продолжение с контрольной точки, если она существует"})
         replay = replay_numeric_draws(
             history,
-            progress=lambda done, count: emit({
+            progress=lambda done, count: report_progress({
                 "type": "progress", "stage": "numeric_replay", "done": done, "total": count
             }),
             checkpoint_path=checkpoint,
@@ -1894,16 +1907,16 @@ def cmd_numeric_train(args) -> None:
             and int(existing.get("last_no") or 0) == latest_no
         )
         if no_new_examples:
-            emit({"type": "progress", "stage": "numeric_up_to_date", "done": len(replay),
-                  "total": len(replay), "note": "Новых пригодных тиражей нет; модель не переобучалась"})
+            report_progress({"type": "progress", "stage": "numeric_up_to_date", "done": len(replay),
+                             "total": len(replay), "note": "Новых пригодных тиражей нет; модель не переобучалась"})
             model = existing
         else:
             update_existing = bool(prefix_unchanged and int(existing.get("last_no") or 0) < latest_no)
             stage = "numeric_incremental_fit" if update_existing else "numeric_fit"
-            emit({"type": "progress", "stage": stage, "done": 0, "total": len(replay),
-                  "note": ("Добавление только новых тиражей к существующим коэффициентам"
-                           if update_existing else "Первичное обучение или перестроение после изменения старой истории")})
-            fit_progress = lambda done, count, installation, block: emit({
+            report_progress({"type": "progress", "stage": stage, "done": 0, "total": len(replay),
+                              "note": ("Добавление только новых тиражей к существующим коэффициентам"
+                                       if update_existing else "Первичное обучение или перестроение после изменения старой истории")})
+            fit_progress = lambda done, count, installation, block: report_progress({
                 "type": "progress", "stage": stage, "done": done, "total": count,
                 "installation": installation, "block": int(block) + 1,
             })
