@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import pytest
+
+from lottery.numeric_meta import (
+    HYPOTHESES, candidate_features, make_examples, predict_next, train_walk_forward,
+)
+
+
+def _draw(draw_no: int, installation: str = "U1") -> dict:
+    predictions = {
+        key: [
+            sorted({1 + (draw_no + index + j) % 8 for j in range(4)}),
+            sorted({11 + (draw_no + index + j) % 8 for j in range(4)}),
+        ]
+        for index, key in enumerate(HYPOTHESES)
+    }
+    return {
+        "draw_no": draw_no, "installation": installation,
+        "predictions": predictions,
+        "actual": [[1, 3, 5, 7], [11, 13, 15, 17]],
+        "domain": [list(range(1, 9)), list(range(11, 19))],
+    }
+
+
+def test_features_keep_blocks_separate_and_have_fixed_shape():
+    draw = _draw(1)
+    features = candidate_features(3, 0, draw["predictions"], [])
+    assert len(features) == 8
+    assert features[:5] == [float(3 in draw["predictions"][key][0]) for key in HYPOTHESES]
+    assert candidate_features(13, 1, draw["predictions"], [])[:5] == [
+        float(13 in draw["predictions"][key][1]) for key in HYPOTHESES
+    ]
+
+
+def test_training_requires_full_candidate_domains():
+    draw = _draw(1)
+    del draw["domain"]
+    with pytest.raises(ValueError, match="full candidate domain"):
+        make_examples([draw])
+
+
+def test_prior_actuals_are_isolated_by_installation():
+    draws = [_draw(1, "U1"), _draw(2, "U2"), _draw(3, "U1")]
+    examples = make_examples(draws)
+    # First U1 and first U2 observations have no prior history from another setup.
+    u1_first = next(x for x in examples["U1"]["0"] if x["draw_no"] == 1 and x["number"] == 1)
+    u2_first = next(x for x in examples["U2"]["0"] if x["draw_no"] == 2 and x["number"] == 1)
+    assert u1_first["features"][-2:] == [0.0, 0.0]
+    assert u2_first["features"][-2:] == [0.0, 0.0]
+
+
+def test_walk_forward_is_expanding_and_models_are_per_installation_and_block():
+    draws = [_draw(number, "U1" if number % 2 else "U2") for number in range(1, 81)]
+    model = train_walk_forward(draws, min_train_draws=10, refit_every=5)
+    assert model["first_no"] == 1
+    assert model["last_no"] == 80
+    assert set(model["models"]) == {"U1", "U2"}
+    for installation in ("U1", "U2"):
+        assert set(model["models"][installation]) == {"0", "1"}
+        for block in ("0", "1"):
+            diag = model["diagnostics"][installation][block]
+            assert diag["walk_forward_draws"] > 0
+            assert diag["walk_forward_brier"] is not None
+            assert diag["min_train_draws"] == 10
+
+
+def test_prediction_returns_four_numbers_per_independent_block():
+    draws = [_draw(number, "U1") for number in range(1, 61)]
+    model = train_walk_forward(draws, min_train_draws=10)
+    result = predict_next(
+        model, _draw(61)["predictions"],
+        [[[1, 3, 5, 7], [11, 13, 15, 17]]],
+        [list(range(1, 9)), list(range(11, 19))], "U1",
+    )
+    assert len(result["blocks"]) == 2
+    assert all(len(block) == 4 and len(set(block)) == 4 for block in result["blocks"])
+    assert set(result["blocks"][0]).isdisjoint(set(range(11, 19)))
+    assert set(result["blocks"][1]).isdisjoint(set(range(1, 9)))
+
+
+def test_wrong_installation_does_not_borrow_another_installation_model():
+    draws = [_draw(number, "U1") for number in range(1, 61)]
+    model = train_walk_forward(draws, min_train_draws=10)
+    result = predict_next(model, _draw(61, "U2")["predictions"], [],
+                          [list(range(1, 9)), list(range(11, 19))], "U2")
+    assert result["installation"] == "U2"
+    assert all(len(block) == 4 for block in result["blocks"])
+
+
+def test_invalid_hypothesis_block_shape_is_rejected():
+    draw = _draw(1)
+    draw["predictions"]["5"][1] = [11, 12, 12]
+    with pytest.raises(ValueError, match="duplicate numbers"):
+        make_examples([draw])
+
+
+def test_historical_replay_builds_five_numeric_hypotheses_from_prior_masks():
+    from lottery.numeric_replay import replay_numeric_draws
+
+    draw_nos = list(range(14689, 14697))
+    actual = ["1,2,3,4|21,22,23,24"] * len(draw_nos)
+    sources = {}
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    for source in source_names:
+        sources[source] = {
+            "nos": draw_nos,
+            "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos),
+        }
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": actual},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": sources,
+    }
+    replay = replay_numeric_draws(history)
+    assert len(replay) == len(draw_nos)
+    assert replay[0]["installation"] == "U1"
+    assert set(replay[0]["predictions"]) == set(HYPOTHESES)
+    assert all(len(replay[0]["predictions"][key]) == 2 for key in HYPOTHESES)
+    assert replay[0]["actual"] == [[1, 2, 3, 4], [21, 22, 23, 24]]
+
+
+def test_engine_cli_source_is_valid_python():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "python" / "lp.py"
+    ast.parse(source.read_text(encoding="utf-8"), filename=str(source))

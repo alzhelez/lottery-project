@@ -1822,6 +1822,124 @@ def cmd_info(args) -> None:
         say(f"{info['title']}: тиражи не загружены")
 
 
+
+def cmd_numeric_train(args) -> None:
+    """Полное обучение отдельной числовой метамодели по историческому replay."""
+    from lottery.history import load as load_history
+    from lottery.numeric_replay import replay_numeric_draws
+    from lottery.numeric_meta import train_walk_forward
+    from lottery.fsutil import write_text
+    from lottery.games import results_dir
+
+    history = load_history(args.game)
+    if not history:
+        raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
+    emit({"type": "progress", "stage": "numeric_replay", "done": 0, "total": len(history.get("draws", {}).get("nos", []))})
+    replay = replay_numeric_draws(history, progress=lambda done, total: emit({
+        "type": "progress", "stage": "numeric_replay", "done": done, "total": total
+    }))
+    if len(replay) < 10:
+        raise SystemExit(f"Недостаточно пригодных исторических replay-тиражей: {len(replay)}.")
+    emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
+          "note": "Обучение отдельно по установкам и двум блокам"})
+    model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
+                               refit_every=args.refit_every)
+    model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
+                  "replay_draws": len(replay)})
+    target = results_dir(args.game) / "numeric_meta.json"
+    write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
+    emit({"type": "result", "numeric_model": {
+        "path": str(target), "first_no": model["first_no"], "last_no": model["last_no"],
+        "draws": model["draws"], "replay_draws": len(replay),
+        "installations": model["installations"], "diagnostics": model["diagnostics"],
+        "trained_at": model["trained_at"],
+    }})
+    say(f"Числовая метамодель обучена: {len(replay)} replay-тиражей, до №{model['last_no']}.")
+
+
+
+def cmd_numeric_diagnostics(args) -> None:
+    from lottery.games import results_dir
+    try:
+        model = json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Числовая метамодель ещё не обучена.")
+    emit({"type": "result", "numeric_diagnostics": {
+        "trained_through": model.get("last_no"), "trained_from": model.get("first_no"),
+        "draws": model.get("draws"), "replay_draws": model.get("replay_draws"),
+        "installations": model.get("installations", []), "diagnostics": model.get("diagnostics", {}),
+        "trained_at": model.get("trained_at"),
+    }})
+
+
+
+def cmd_numeric_predict(args) -> None:
+    """Применить обученную числовую метамодель к пяти текущим числовым прогнозам."""
+    from lottery.history import load as load_history, dec
+    from lottery.binary_analysis import events_from_history, installation_for, predict as predict_masks, restore_missing_events
+    from lottery.numeric_meta import predict_next
+    from lottery.games import results_dir
+
+    history = load_history(args.game)
+    if not history:
+        raise SystemExit("История прогнозов ещё не построена.")
+    try:
+        model = json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Числовой ИИ ещё не обучен. Нажмите «Обучить числовой ИИ».")
+    try:
+        incoming = json.loads(args.predictions_json)
+    except (TypeError, ValueError):
+        raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
+    target_draw = int(args.draw_no)
+    events = events_from_history(history)
+    installation = installation_for(target_draw)
+    prior_events = [event for event in events if event.draw_no < target_draw]
+    calibration = calibration_before(history, target_draw)
+    mask_result = predict_masks(prior_events, target_draw, installation, calibration)
+    rows = incoming.get("rows") or {}
+    hypothesis_predictions = {key: [set(), set()] for key in ("5", "7", "10", "12", "14")}
+    source_map = {
+        "ФП": "final", "ЛМА": "analysis_best", "КМ": "analysis_consensus",
+        "ПиХ": "chaos", "РБ": "godmode", "ЗС": "golden", "НВ": "least",
+        "ФП2": "final_v2", "КМ2": "consensus_v2", "РБ2": "godmode_v2", "НВ2": "least_v2",
+    }
+    for row, source in source_map.items():
+        number_blocks = rows.get(source)
+        masks = mask_result.final_predictions.get(row)
+        if not number_blocks or not masks or len(number_blocks) != 2:
+            continue
+        if any(len(block) != 4 for block in number_blocks):
+            continue
+        for key in hypothesis_predictions:
+            bits = masks[key].bits
+            for block_index in range(2):
+                ordered = sorted(map(int, number_blocks[block_index]))
+                for bit in range(4):
+                    if bits[block_index * 4 + bit] == "1":
+                        hypothesis_predictions[key][block_index].add(ordered[bit])
+    hypothesis_predictions = {key: [sorted(b) for b in blocks]
+                               for key, blocks in hypothesis_predictions.items()}
+    installation_actuals = []
+    draw_nos = history.get("draws", {}).get("nos") or []
+    actuals = history.get("draws", {}).get("actual") or []
+    for no, value in zip(draw_nos, actuals):
+        if installation_for(int(no)) == installation and int(no) < target_draw:
+            try:
+                installation_actuals.append(dec(value))
+            except (TypeError, ValueError):
+                continue
+    domains = [[int(spec["lo"]), int(spec["hi"])] for spec in history.get("blocks", [])]
+    if len(domains) != 2:
+        raise SystemExit("Для числовой метамодели требуется игра с двумя блоками.")
+    domains = [list(range(lo, hi + 1)) for lo, hi in domains]
+    result = predict_next(model, hypothesis_predictions, installation_actuals,
+                          domains, installation)
+    result["draw_no"] = target_draw
+    result["hypothesis_predictions"] = hypothesis_predictions
+    emit({"type": "result", "numeric_prediction": result})
+
+
 def cmd_binary_train(args) -> None:
     """Обучить бинарную метамодель на строго walk-forward истории прогнозов."""
     from lottery.binary_analysis import events_from_history, restore_missing_events
@@ -1949,6 +2067,16 @@ def main() -> None:
     p.add_argument("--game", required=True)
     p = sub.add_parser("retrain", help="полное walk-forward переобучение после первых 200 тиражей")
     p.add_argument("--game", required=True)
+    p = sub.add_parser("numeric-train", help="обучение отдельной числовой метамодели")
+    p.add_argument("--game", required=True)
+    p.add_argument("--min-train-draws", type=int, default=30)
+    p.add_argument("--refit-every", type=int, default=10)
+    p = sub.add_parser("numeric-diagnostics", help="диагностика числовой метамодели")
+    p.add_argument("--game", required=True)
+    p = sub.add_parser("numeric-predict", help="числовой прогноз по пяти гипотезам")
+    p.add_argument("--game", required=True)
+    p.add_argument("--draw-no", type=int, required=True)
+    p.add_argument("--predictions-json", required=True)
     p = sub.add_parser("binary-train", help="обучение бинарной метамодели walk-forward")
     p.add_argument("--game", required=True)
     p.add_argument("--start-no", type=int, help="начальный номер тиража (по умолчанию 14689)")
@@ -2034,6 +2162,7 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
+                "numeric-train": cmd_numeric_train, "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,
                 "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,

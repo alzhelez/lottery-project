@@ -19,6 +19,8 @@ interface BinaryPrediction {
   rows: Record<string, { bits: string; base_predictions: Record<string, { bits: string }> }>
 }
 interface BinaryForecast { drawNo: number; label: string; blocks: number[][]; masks: string[]; usedRows: number }
+interface NumericPrediction { draw_no: number; blocks: number[][]; formatted: string; installation: string; trained_through: number | null; hypothesis_predictions: Record<string, number[][]> }
+interface NumericDiagnostics { trained_through: number | null; trained_from: number | null; replay_draws: number; installations: string[]; diagnostics: Record<string, Record<string, { walk_forward_brier: number | null; walk_forward_draws: number }>> }
 interface BinaryDiagnosticBit {
   bit: number; trained: boolean; samples: number; holdout_samples: number
   holdout_brier: number | null; holdout_accuracy: number | null
@@ -101,11 +103,75 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   const [binaryDiagnostics, setBinaryDiagnostics] = useState<BinaryDiagnostics | null>(null)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const [diagnosticsError, setDiagnosticsError] = useState('')
+  const [numericPrediction, setNumericPrediction] = useState<NumericPrediction | null>(null)
+  const [numericDiagnostics, setNumericDiagnostics] = useState<NumericDiagnostics | null>(null)
+  const [numericError, setNumericError] = useState('')
+  const [numericBusy, setNumericBusy] = useState(false)
+  const [numericDiagnosticsBusy, setNumericDiagnosticsBusy] = useState(false)
+  const numericJob = useJob('numeric_train', slug, (job) => {
+    if (job.status === 'done') setNumericError('')
+    else if (job.status === 'error') setNumericError(job.error ?? 'Обучение числового ИИ завершилось с ошибкой.')
+  })
   const binaryJob = useJob('binary_train', slug, (job) => {
     if (job.status === 'done') setBinaryError('')
     else if (job.status === 'error') setBinaryError(job.error ?? 'Обучение ИИ завершилось с ошибкой.')
   })
 
+
+
+  async function trainNumeric() {
+    setNumericError('')
+    setNumericPrediction(null)
+    setNumericDiagnostics(null)
+    try {
+      await numericJob.start({})
+    } catch (error) {
+      setNumericError(error instanceof Error ? error.message : 'Ошибка запуска обучения числового ИИ.')
+    }
+  }
+
+  async function loadNumericDiagnostics() {
+    setNumericDiagnosticsBusy(true)
+    setNumericError('')
+    try {
+      const response = await fetch('/api/games/' + slug + '/numeric-meta', { cache: 'no-store' })
+      const payload = await response.json() as { diagnostics?: NumericDiagnostics; error?: string }
+      if (!response.ok || !payload.diagnostics) throw new Error(payload.error ?? 'Числовая модель ещё не обучена.')
+      setNumericDiagnostics(payload.diagnostics)
+    } catch (error) {
+      setNumericError(error instanceof Error ? error.message : 'Не удалось получить диагностику числовой модели.')
+    } finally {
+      setNumericDiagnosticsBusy(false)
+    }
+  }
+
+  async function buildNumericForecast() {
+    setNumericBusy(true)
+    setNumericError('')
+    setNumericPrediction(null)
+    try {
+      const nextResponse = await fetch('/api/games/' + slug + '/next', { cache: 'no-store' })
+      if (!nextResponse.ok) throw new Error('Не удалось получить текущие числовые прогнозы методов.')
+      const nextData = await nextResponse.json() as NextPayload & { draw_no?: number | null }
+      if (!nextData.draw_no) throw new Error('Не удалось определить номер следующего тиража.')
+      const rows: Record<string, number[][]> = {}
+      for (const item of [...(nextData.sources ?? []), ...(nextData.archive ?? []), ...(nextData.v2 ?? [])]) {
+        if (item?.source && Array.isArray(item.numbers)) rows[item.source] = item.numbers
+      }
+      if (nextData.least?.numbers) rows.least = nextData.least.numbers
+      const response = await fetch('/api/games/' + slug + '/numeric-meta', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'predict', draw_no: nextData.draw_no, rows }),
+      })
+      const payload = await response.json() as { result?: NumericPrediction; error?: string }
+      if (!response.ok || !payload.result) throw new Error(payload.error ?? 'Не удалось построить числовой прогноз.')
+      setNumericPrediction(payload.result)
+    } catch (error) {
+      setNumericError(error instanceof Error ? error.message : 'Ошибка числового прогноза.')
+    } finally {
+      setNumericBusy(false)
+    }
+  }
 
   async function trainBinary() {
     setBinaryError('')
@@ -411,6 +477,73 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
                   </details>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        <section className="binary-analysis" data-testid="numeric-meta-analysis">
+          <h3>Числовая метамодель</h3>
+          <p className="muted small">
+            Отдельный числовой ИИ получает готовые числовые наборы пяти гипотез (№5, №7, №10, №12 и №14),
+            обучается на историческом воспроизведении прогнозов и выбирает ровно четыре числа в каждом блоке.
+            Блоки и установки U1/U2 обучаются независимо. Бинарная метамодель этим не изменяется.
+          </p>
+          <div className="binary-training-controls">
+            <button className="btn" type="button" onClick={trainNumeric} disabled={numericJob.running}>
+              {numericJob.running ? 'Обучение числового ИИ…' : 'Обучить числовой ИИ'}
+            </button>
+            <button className="btn btn-ghost" type="button" onClick={loadNumericDiagnostics}
+              disabled={numericDiagnosticsBusy || numericJob.running}>
+              {numericDiagnosticsBusy ? 'Загружаю…' : 'Диагностика числового ИИ'}
+            </button>
+            {numericJob.running && <span className="muted small">
+              {String(numericJob.job?.progress?.stage ?? 'Подготовка')}: {String(numericJob.job?.progress?.done ?? 0)}
+              {' из '}{String(numericJob.job?.progress?.total ?? '…')}
+            </span>}
+            {numericJob.job?.status === 'done' && <span className="muted small">
+              Обучение завершено до тиража №{String((numericJob.job.result?.numeric_model as Record<string, unknown> | undefined)?.last_no ?? '—')}.
+            </span>}
+          </div>
+          <p className="muted small">
+            После первого внедрения необходимо выполнить полное обучение кнопкой «Обучить числовой ИИ».
+            Для бинарной модели используйте только отдельные кнопки в разделе «Бинарный анализ».
+          </p>
+          <div className="modal-actions">
+            <button className="btn" type="button" onClick={buildNumericForecast}
+              disabled={numericBusy || numericJob.running}>
+              {numericBusy ? 'Рассчитываю…' : 'Построить числовой прогноз'}
+            </button>
+          </div>
+          {numericError && <p className="error" role="alert">{numericError}</p>}
+          {numericDiagnostics && (
+            <div className="binary-forecast-results">
+              <h4>Walk-forward диагностика</h4>
+              <p className="muted small">
+                Исторических replay-тиражей: {numericDiagnostics.replay_draws}; обучение до №{numericDiagnostics.trained_through ?? '—'}.
+                Установки: {numericDiagnostics.installations.join(', ')}.
+              </p>
+              {Object.entries(numericDiagnostics.diagnostics).map(([installation, blocks]) => (
+                <div key={installation}>
+                  <b>{installation}</b>
+                  <p className="muted small">{Object.entries(blocks).map(([block, item]) =>
+                    'Блок ' + (Number(block) + 1) + ': Brier ' +
+                    (item.walk_forward_brier == null ? 'н/д' : item.walk_forward_brier.toFixed(4)) +
+                    ', тиражей ' + item.walk_forward_draws).join(' · ')}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {numericPrediction && (
+            <div className="binary-forecast-results" data-testid="numeric-meta-results">
+              <h4>Числовой прогноз на тираж №{numericPrediction.draw_no}</h4>
+              <p className="muted small">Установка {numericPrediction.installation}; модель обучена до №{numericPrediction.trained_through ?? '—'}.</p>
+              <BlockBalls blocks={numericPrediction.blocks} tone="plain" size="md" />
+              <details>
+                <summary className="muted small">Числовые прогнозы пяти гипотез</summary>
+                {Object.entries(numericPrediction.hypothesis_predictions).map(([key, blocks]) => (
+                  <p className="muted small" key={key}>Гипотеза №{key}: {blocks[0].join(', ')} | {blocks[1].join(', ')}</p>
+                ))}
+              </details>
             </div>
           )}
         </section>
