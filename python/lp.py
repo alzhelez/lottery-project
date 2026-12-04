@@ -1824,7 +1824,7 @@ def cmd_info(args) -> None:
 
 
 def cmd_numeric_train(args) -> None:
-    """Полное обучение отдельной числовой метамодели по историческому replay."""
+    """Resumable incremental training of the independent numeric meta-model."""
     from lottery.history import load as load_history
     from lottery.numeric_replay import replay_numeric_draws
     from lottery.numeric_meta import train_walk_forward
@@ -1834,28 +1834,83 @@ def cmd_numeric_train(args) -> None:
     history = load_history(args.game)
     if not history:
         raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
-    emit({"type": "progress", "stage": "numeric_replay", "done": 0, "total": len(history.get("draws", {}).get("nos", []))})
-    replay = replay_numeric_draws(history, progress=lambda done, total: emit({
-        "type": "progress", "stage": "numeric_replay", "done": done, "total": total
-    }))
-    if len(replay) < 10:
-        raise SystemExit(f"Недостаточно пригодных исторических replay-тиражей: {len(replay)}.")
-    emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
-          "note": "Обучение отдельно по установкам и двум блокам"})
-    model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
-                               refit_every=args.refit_every)
-    model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
-                  "replay_draws": len(replay)})
-    target = results_dir(args.game) / "numeric_meta.json"
-    write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
-    emit({"type": "result", "numeric_model": {
-        "path": str(target), "first_no": model["first_no"], "last_no": model["last_no"],
-        "draws": model["draws"], "replay_draws": len(replay),
-        "installations": model["installations"], "diagnostics": model["diagnostics"],
-        "trained_at": model["trained_at"],
-    }})
-    say(f"Числовая метамодель обучена: {len(replay)} replay-тиражей, до №{model['last_no']}.")
+    folder = results_dir(args.game)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "numeric_meta.json"
+    checkpoint = folder / "numeric_meta_replay_checkpoint.json"
+    lock_path = folder / "numeric_meta.lock"
 
+    # One OS-level lock covers UI jobs, scheduled tasks and manual CLI runs.
+    try:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            pid = int(lock.get("pid", 0))
+            os.kill(pid, 0)
+            raise SystemExit(f"Числовое обучение уже выполняется (PID {pid}); второй запуск не запущен.")
+        except ProcessLookupError:
+            try:
+                lock_path.unlink()
+            except OSError:
+                raise SystemExit("Обнаружен устаревший lock числового обучения; удалите numeric_meta.lock и повторите запуск.")
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except (OSError, ValueError, TypeError):
+            raise SystemExit("Не удалось проверить numeric_meta.lock; убедитесь, что другое обучение не выполняется.")
+    try:
+        with os.fdopen(lock_fd, "w", encoding="utf-8") as lock_file:
+            json.dump({"pid": os.getpid(), "started_at": datetime.now().isoformat(timespec="seconds"),
+                       "game": args.game}, lock_file)
+
+        total = len(history.get("draws", {}).get("nos", []))
+        emit({"type": "progress", "stage": "numeric_replay", "done": 0, "total": total,
+              "note": "Продолжение с контрольной точки, если она существует"})
+        replay = replay_numeric_draws(
+            history,
+            progress=lambda done, count: emit({
+                "type": "progress", "stage": "numeric_replay", "done": done, "total": count
+            }),
+            checkpoint_path=checkpoint,
+            checkpoint_every=25,
+        )
+        if len(replay) < 10:
+            raise SystemExit(f"Недостаточно пригодных исторических replay-тиражей: {len(replay)}.")
+
+        existing = None
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        latest_no = max(int(item["draw_no"]) for item in replay)
+        if (existing and existing.get("version") == 2
+                and int(existing.get("replay_draws") or 0) == len(replay)
+                and int(existing.get("last_no") or 0) == latest_no):
+            emit({"type": "progress", "stage": "numeric_up_to_date", "done": len(replay),
+                  "total": len(replay), "note": "Новых пригодных тиражей нет; модель не переобучалась"})
+            model = existing
+        else:
+            emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
+                  "note": "Обновление коэффициентов по накопленной replay-истории"})
+            model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
+                                       refit_every=args.refit_every)
+            model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
+                          "replay_draws": len(replay), "refit_every": args.refit_every,
+                          "training_mode": "incremental_replay_cache"})
+            write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
+
+        emit({"type": "result", "numeric_model": {
+            "path": str(target), "first_no": model["first_no"], "last_no": model["last_no"],
+            "draws": model["draws"], "replay_draws": len(replay),
+            "installations": model["installations"], "diagnostics": model["diagnostics"],
+            "trained_at": model.get("trained_at"),
+            "resumed_from_checkpoint": checkpoint.exists(),
+        }})
+        say(f"Числовая метамодель готова: {len(replay)} replay-тиражей, до №{model['last_no']}.")
+    finally:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
 
 
 def cmd_numeric_diagnostics(args) -> None:
