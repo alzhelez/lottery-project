@@ -106,7 +106,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         except (OSError, ValueError, TypeError):
             cursor, output, calibration = 0, [], []
 
-    prior_events = [event for event in events if cursor and event.draw_no < eligible[cursor - 1]]
+    prior_events = [event for event in events if cursor and event.draw_no <= eligible[cursor - 1]]
     event_cursor = sum(event.draw_no < (eligible[cursor] if cursor < len(eligible) else float("inf"))
                        for event in events)
     if progress:
