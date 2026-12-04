@@ -6,9 +6,9 @@ export const dynamic = 'force-dynamic'
 
 const KINDS: JobKind[] = [
   'fetch', 'scan', 'analyze', 'godmode', 'auto', 'rules',
-  'chaos', 'godmode_all', 'retro', 'archive', 'reset', 'retrain', 'binary_train'
+  'chaos', 'godmode_all', 'retro', 'archive', 'reset', 'retrain', 'binary_train', 'numeric_train'
 ]
-const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset', 'retrain', 'binary_train']
+const NEEDS_GAME: JobKind[] = ['analyze', 'godmode', 'chaos', 'archive', 'reset', 'retrain', 'binary_train', 'numeric_train']
 
 function parse(kind: unknown, game: unknown): { kind: JobKind; game: string | null } | string {
   if (!KINDS.includes(kind as JobKind)) return 'Неизвестный тип задачи'
@@ -61,6 +61,10 @@ export async function POST(req: Request) {
     params.start_no = startNo
     params.all_archive = body.all_archive === true
     params.incremental = body.incremental === true
+  }
+  if (p.kind === 'numeric_train') {
+    params.min_train_draws = 30
+    params.refit_every = 10
   }
   if (p.kind === 'reset') {
     if (body.clear === true) {
