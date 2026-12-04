@@ -7,6 +7,11 @@ forecasts for N. The actual result of N is attached only as the training label.
 from __future__ import annotations
 
 from typing import Mapping
+import hashlib
+import json
+from pathlib import Path
+
+from .fsutil import write_text
 
 from .binary_analysis import ROWS, events_from_history, installation_for, predict, restore_missing_events
 from .history import dec
@@ -27,9 +32,43 @@ def _parse_actual(value: str) -> list[list[int]]:
     return [sorted(block) for block in blocks]
 
 
+def _history_prefix_fingerprint(history: Mapping, through_no: int) -> str:
+    """Fingerprint only the processed prefix so appended draws can resume incrementally."""
+    draw_data = history.get("draws") or {}
+    nos = [int(no) for no in draw_data.get("nos") or [] if int(no) <= through_no]
+    allowed = set(nos)
+    payload = {
+        "version": history.get("version"),
+        "blocks": history.get("blocks"),
+        "draws": {
+            "nos": nos,
+            "actual": [value for no, value in zip(draw_data.get("nos") or [],
+                                                   draw_data.get("actual") or [])
+                       if int(no) in allowed],
+        },
+        "sources": {
+            source: {
+                "nos": [int(no) for no in item.get("nos") or [] if int(no) in allowed],
+                "numbers": [value for no, value in zip(item.get("nos") or [],
+                                                        item.get("numbers") or [])
+                            if int(no) in allowed],
+            }
+            for source, item in (history.get("sources") or {}).items()
+        },
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
-                         progress=None) -> list[dict]:
-    """Replay each eligible historical target with a strictly earlier binary history."""
+                         progress=None, checkpoint_path: str | Path | None = None,
+                         checkpoint_every: int = 25) -> list[dict]:
+    """Causal replay with crash-safe resume and bounded per-target context.
+
+    The hypothesis engines use at most 1,000 adjacent transitions. Supplying the
+    last 1,001 events of the active installation preserves those windows while
+    avoiding a full-history scan for every target draw.
+    """
     if history.get("version") != 1:
         raise ValueError("Unsupported prediction-history version")
     block_specs = history.get("blocks") or []
@@ -48,21 +87,62 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     events = restore_missing_events(events_from_history(history))
     event_by_no = {event.draw_no: event for event in events}
     eligible = [no for no in sorted(draw_nos) if (start_no is None or no >= start_no)]
-    output = []
+
+    output: list[dict] = []
     calibration: list[dict] = []
-    prior_events = []
-    event_cursor = 0
-    for index, draw_no in enumerate(eligible):
+    cursor = 0
+    checkpoint = Path(checkpoint_path) if checkpoint_path else None
+    if checkpoint and checkpoint.exists():
+        try:
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            last_no = int(saved.get("last_draw_no") or 0)
+            prefix_ok = (saved.get("version") == 1 and last_no > 0
+                         and saved.get("prefix_fingerprint") ==
+                         _history_prefix_fingerprint(history, last_no))
+            if prefix_ok:
+                cursor = sum(no <= last_no for no in eligible)
+                output = list(saved.get("replay") or [])
+                calibration = list(saved.get("calibration") or [])
+        except (OSError, ValueError, TypeError):
+            cursor, output, calibration = 0, [], []
+
+    prior_events = [event for event in events if cursor and event.draw_no < eligible[cursor - 1]]
+    event_cursor = sum(event.draw_no < (eligible[cursor] if cursor < len(eligible) else float("inf"))
+                       for event in events)
+    if progress:
+        progress(cursor, len(eligible))
+
+    def save_checkpoint(processed: int) -> None:
+        if not checkpoint or processed <= 0 or processed > len(eligible):
+            return
+        last_no = eligible[processed - 1]
+        payload = {
+            "version": 1,
+            "last_draw_no": last_no,
+            "prefix_fingerprint": _history_prefix_fingerprint(history, last_no),
+            "replay": output,
+            "calibration": calibration,
+            "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+        }
+        write_text(checkpoint, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+    for index in range(cursor, len(eligible)):
+        draw_no = eligible[index]
         try:
             actual = _parse_actual(actuals[draw_no])
         except (KeyError, TypeError, ValueError):
+            if checkpoint_every > 0 and (index + 1) % checkpoint_every == 0:
+                save_checkpoint(index + 1)
             continue
         installation = installation_for(draw_no)
         while event_cursor < len(events) and events[event_cursor].draw_no < draw_no:
             prior_events.append(events[event_cursor])
             event_cursor += 1
-        # Five ready-made masks are recomputed without the target draw.
-        result = predict(prior_events, draw_no, installation, calibration)
+
+        # All five base hypotheses are bounded by <=1,000 transitions.
+        # Keep 1,001 installation events so the oldest required transition survives.
+        context = [event for event in prior_events if event.installation == installation][-1001:]
+        result = predict(context, draw_no, installation, calibration)
         numeric_by_hypothesis = {key: [set(), set()] for key in HYPOTHESIS_KEYS}
         for row in ROWS:
             source = SOURCE_BY_ROW[row]
@@ -87,16 +167,12 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             key: [sorted(block) for block in blocks]
             for key, blocks in numeric_by_hypothesis.items()
         }
-        # A draw is useful only when the full set of five numeric hypotheses was
-        # replayed and each has a valid two-block shape (variable set sizes allowed).
-        if any(len(predictions[key]) != 2 for key in HYPOTHESIS_KEYS):
-            continue
         output.append({
             "draw_no": draw_no, "installation": installation,
             "predictions": predictions, "actual": actual, "domain": domains,
         })
-        # Calibrate hypothesis 14 only after scoring the current target. These
-        # records therefore become available to later draws, never to this one.
+
+        # The target's observed masks enter calibration only after its prediction.
         event = event_by_no.get(draw_no)
         if event is not None:
             for row in ROWS:
@@ -110,6 +186,8 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                     "probabilities": {key: list(raw[key].bit_probabilities)
                                       for key in ("10", "12", "7", "5")},
                 })
+        if checkpoint_every > 0 and ((index + 1) % checkpoint_every == 0 or index == len(eligible) - 1):
+            save_checkpoint(index + 1)
         if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0):
             progress(index + 1, len(eligible))
     return output
