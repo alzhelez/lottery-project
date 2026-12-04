@@ -109,3 +109,26 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0):
             progress(index + 1, len(eligible))
     return output
+
+
+def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
+    """Rebuild the causal H14 calibration stream strictly before target_draw."""
+    events = events_from_history(history)
+    calibration: list[dict] = []
+    for event in events:
+        if event.draw_no >= target_draw:
+            break
+        prior = [item for item in events if item.draw_no < event.draw_no]
+        result = predict(prior, event.draw_no, event.installation, calibration)
+        for row in ROWS:
+            observed = event.rows.get(row)
+            raw = result.raw_predictions.get(row, {})
+            if observed is None or any(key not in raw for key in ("10", "12", "7", "5")):
+                continue
+            calibration.append({
+                "draw_no": event.draw_no, "row": row, "installation": event.installation,
+                "actual": observed,
+                "probabilities": {key: list(raw[key].bit_probabilities)
+                                  for key in ("10", "12", "7", "5")},
+            })
+    return calibration
