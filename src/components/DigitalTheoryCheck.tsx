@@ -103,6 +103,15 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   const [binaryDiagnostics, setBinaryDiagnostics] = useState<BinaryDiagnostics | null>(null)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
   const [diagnosticsError, setDiagnosticsError] = useState('')
+  const [numericPrediction, setNumericPrediction] = useState<NumericPrediction | null>(null)
+  const [numericDiagnostics, setNumericDiagnostics] = useState<NumericDiagnostics | null>(null)
+  const [numericError, setNumericError] = useState('')
+  const [numericBusy, setNumericBusy] = useState(false)
+  const [numericDiagnosticsBusy, setNumericDiagnosticsBusy] = useState(false)
+  const numericJob = useJob('numeric_train', slug, (job) => {
+    if (job.status === 'done') setNumericError('')
+    else if (job.status === 'error') setNumericError(job.error ?? 'Обучение числового ИИ завершилось с ошибкой.')
+  })
   const binaryJob = useJob('binary_train', slug, (job) => {
     if (job.status === 'done') setBinaryError('')
     else if (job.status === 'error') setBinaryError(job.error ?? 'Обучение ИИ завершилось с ошибкой.')
