@@ -117,7 +117,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
 
 def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
     """Rebuild the causal H14 calibration stream strictly before target_draw."""
-    events = events_from_history(history)
+    events = restore_missing_events(events_from_history(history))
     calibration: list[dict] = []
     prior = []
     for event in events:
