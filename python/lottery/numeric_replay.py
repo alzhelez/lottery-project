@@ -122,7 +122,8 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                 # Backward-compatible read for an early single-file checkpoint.
                 if not chunk_names and saved.get("replay"):
                     output = list(saved.get("replay") or [])
-                    chunked_count = len(output)
+                    # Re-write legacy snapshot as a chunk at the next checkpoint.
+                    chunked_count = 0
                 calibration = list(saved.get("calibration") or [])
                 fingerprint = saved["prefix_fingerprint"]
         except (OSError, ValueError, TypeError):
