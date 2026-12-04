@@ -106,9 +106,11 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         except (OSError, ValueError, TypeError):
             cursor, output, calibration = 0, [], []
 
-    prior_events = [event for event in events if cursor and event.draw_no <= eligible[cursor - 1]]
     event_cursor = sum(event.draw_no < (eligible[cursor] if cursor < len(eligible) else float("inf"))
                        for event in events)
+    prior_by_installation: dict[str, list] = {}
+    for event in events[:event_cursor]:
+        prior_by_installation.setdefault(event.installation, []).append(event)
     if progress:
         progress(cursor, len(eligible))
 
@@ -136,12 +138,13 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             continue
         installation = installation_for(draw_no)
         while event_cursor < len(events) and events[event_cursor].draw_no < draw_no:
-            prior_events.append(events[event_cursor])
+            event = events[event_cursor]
+            prior_by_installation.setdefault(event.installation, []).append(event)
             event_cursor += 1
 
         # All five base hypotheses are bounded by <=1,000 transitions.
         # Keep 1,001 installation events so the oldest required transition survives.
-        context = [event for event in prior_events if event.installation == installation][-1001:]
+        context = prior_by_installation.get(installation, [])[-1001:]
         result = predict(context, draw_no, installation, calibration)
         numeric_by_hypothesis = {key: [set(), set()] for key in HYPOTHESIS_KEYS}
         for row in ROWS:
