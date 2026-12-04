@@ -128,6 +128,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                 fingerprint = saved["prefix_fingerprint"]
         except (OSError, ValueError, TypeError):
             cursor, output, calibration = 0, [], []
+            chunk_names, chunked_count = [], 0
             fingerprint = _fingerprint_seed(history)
     if cursor == 0 and eligible:
         fingerprint = _history_prefix_fingerprint(history, eligible[0] - 1)
