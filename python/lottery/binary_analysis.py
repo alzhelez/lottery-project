@@ -449,15 +449,20 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
     prior = [event for event in history if event.draw_no < target_draw]
     raw: dict[str, dict[str, ModelPrediction]] = {}
     final: dict[str, dict[str, ModelPrediction]] = {}
+    calibration_by_row: dict[str, list[Mapping[str, object]]] = {row: [] for row in row_names}
+    for record in calibration:
+        if (int(record.get("draw_no", 0)) < target_draw
+                and record.get("installation") == installation
+                and record.get("row") in calibration_by_row):
+            calibration_by_row[str(record["row"])].append(record)
     for row in row_names:
         h10 = hypothesis_10(prior, row, installation)
         h12 = hypothesis_12(prior, row, installation)
         h7 = hypothesis_7(prior, row, installation)
         h5 = hypothesis_5(prior, row, installation)
         models = {"10": h10, "12": h12, "7": h7, "5": h5}
-        h14 = hypothesis_14(models, [r for r in calibration
-                                     if int(r.get("draw_no", 0)) < target_draw],
-                             row, installation)
+        # H14 uses only the latest 50 causal calibration records per row/setup.
+        h14 = hypothesis_14(models, calibration_by_row[row][-50:], row, installation)
         raw[row] = {**models, "14": h14}
         final[row] = {key: ModelPrediction(value.bits, list(value.bit_probabilities),
                                            value.zero_probability, dict(value.diagnostics))
