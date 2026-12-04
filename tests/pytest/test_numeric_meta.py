@@ -122,3 +122,11 @@ def test_historical_replay_builds_five_numeric_hypotheses_from_prior_masks():
     assert set(replay[0]["predictions"]) == set(HYPOTHESES)
     assert all(len(replay[0]["predictions"][key]) == 2 for key in HYPOTHESES)
     assert replay[0]["actual"] == [[1, 2, 3, 4], [21, 22, 23, 24]]
+
+
+def test_engine_cli_source_is_valid_python():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "python" / "lp.py"
+    ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
