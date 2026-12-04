@@ -106,6 +106,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             last_no = int(saved.get("last_draw_no") or 0)
             prefix_ok = (saved.get("version") == 1 and last_no > 0
+                         and saved.get("start_no") == start_no
                          and saved.get("prefix_fingerprint") ==
                          _history_prefix_fingerprint(history, last_no))
             if prefix_ok:
@@ -133,6 +134,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         last_no = eligible[processed - 1]
         payload = {
             "version": 1,
+            "start_no": start_no,
             "last_draw_no": last_no,
             "prefix_fingerprint": fingerprint,
             "replay": output,
