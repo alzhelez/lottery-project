@@ -50,13 +50,17 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     eligible = [no for no in sorted(draw_nos) if (start_no is None or no >= start_no)]
     output = []
     calibration: list[dict] = []
+    prior_events = []
+    event_cursor = 0
     for index, draw_no in enumerate(eligible):
         try:
             actual = _parse_actual(actuals[draw_no])
         except (KeyError, TypeError, ValueError):
             continue
         installation = installation_for(draw_no)
-        prior_events = [event for event in events if event.draw_no < draw_no]
+        while event_cursor < len(events) and events[event_cursor].draw_no < draw_no:
+            prior_events.append(events[event_cursor])
+            event_cursor += 1
         # Five ready-made masks are recomputed without the target draw.
         result = predict(prior_events, draw_no, installation, calibration)
         numeric_by_hypothesis = {key: [set(), set()] for key in HYPOTHESIS_KEYS}
@@ -115,11 +119,12 @@ def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
     """Rebuild the causal H14 calibration stream strictly before target_draw."""
     events = events_from_history(history)
     calibration: list[dict] = []
+    prior = []
     for event in events:
         if event.draw_no >= target_draw:
             break
-        prior = [item for item in events if item.draw_no < event.draw_no]
         result = predict(prior, event.draw_no, event.installation, calibration)
+        prior.append(event)
         for row in ROWS:
             observed = event.rows.get(row)
             raw = result.raw_predictions.get(row, {})
