@@ -197,7 +197,8 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             calibration = [record for stream in streams.values() for record in stream[-50:]]
         if checkpoint_every > 0 and ((index + 1) % checkpoint_every == 0 or index == len(eligible) - 1):
             save_checkpoint(index + 1)
-        if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0):
+        if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0
+                         or (checkpoint_every > 0 and (index + 1) % checkpoint_every == 0)):
             progress(index + 1, len(eligible))
     return output
 
