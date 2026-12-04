@@ -2011,7 +2011,10 @@ def cmd_numeric_predict(args) -> None:
     target_draw = int(args.draw_no)
     events = events_from_history(history)
     installation = installation_for(target_draw)
-    prior_events = [event for event in events if event.draw_no < target_draw]
+    prior_events = restore_missing_events([
+        event for event in events
+        if event.installation == installation and event.draw_no < target_draw
+    ])[-1001:]
     calibration = calibration_before(history, target_draw)
     mask_result = predict_masks(prior_events, target_draw, installation, calibration)
     rows = incoming.get("rows") or {}
