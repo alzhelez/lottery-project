@@ -73,6 +73,7 @@ export function latestJob(kind: JobKind, game: string | null): Job | undefined {
 
 function lockFile(kind: JobKind, game: string | null): string | null {
   if (kind === 'godmode' && game) return resultsFile(game, 'godmode.lock')
+  if (kind === 'numeric_train' && game) return resultsFile(game, 'numeric_meta.lock')
   if (kind === 'auto') return path.join(dataDir(), 'auto.lock')
   if (kind === 'godmode_all') return path.join(dataDir(), 'godmode_all.lock')
   if (kind === 'retro') return path.join(dataDir(), 'retro.lock')
@@ -102,7 +103,10 @@ export function externalJob(kind: JobKind, game: string | null): Job | undefined
   const started = Date.parse(lock.started_at)
   if (kind === 'godmode' && started && Date.now() - started > (Number(lock.budget) || 480) * 60_000 + 3_600_000) return undefined
   if ([...reg.procs.values()].some((p) => p.pid === Number(lock.pid))) return undefined
-  const progress = kind === 'godmode' && game ? readJsonFile(resultsFile(game, 'godmode.progress.json')) : null
+  const progress = kind === 'godmode' && game
+    ? readJsonFile(resultsFile(game, 'godmode.progress.json'))
+    : kind === 'numeric_train' && game
+      ? readJsonFile(resultsFile(game, 'numeric_meta.progress.json')) : null
   return {
     id: `ext:${kind}:${game ?? ''}`, kind, game, status: 'running',
     startedAt: Date.parse(lock.started_at) || Date.now(), finishedAt: null,
@@ -112,7 +116,7 @@ export function externalJob(kind: JobKind, game: string | null): Job | undefined
 }
 
 function parseExternalId(id: string): { kind: JobKind; game: string | null } | null {
-  const m = /^ext:(godmode_all|godmode|auto):([a-z0-9_-]*)$/.exec(id)
+  const m = /^ext:(godmode_all|godmode|numeric_train|auto):([a-z0-9_-]*)$/.exec(id)
   return m ? { kind: m[1] as JobKind, game: m[2] || null } : null
 }
 
