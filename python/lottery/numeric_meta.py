@@ -103,7 +103,7 @@ def _probability(features: Sequence[float], fitted: Mapping) -> float:
 
 
 def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
-                       refit_every: int = 10) -> dict:
+                       refit_every: int = 50, progress=None) -> dict:
     """Expanding-window evaluation; refit only on earlier draws, then fit final models."""
     if min_train_draws < 2 or refit_every < 1:
         raise ValueError("min_train_draws must be >= 2 and refit_every >= 1")
@@ -112,6 +112,9 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
     models: dict[str, dict | None] = {}
     diagnostics: dict[str, dict] = {}
     installations = sorted(examples)
+    total_steps = sum(len({int(item["draw_no"]) for item in examples[installation][block]})
+                      for installation in installations for block in ("0", "1"))
+    completed_steps = 0
     for installation in installations:
         models[installation] = {}
         diagnostics[installation] = {}
@@ -129,6 +132,9 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
                 target_rows = rows_by_draw[draw_no]
                 if index < min_train_draws:
                     train_rows.extend(target_rows)
+                    completed_steps += 1
+                    if progress and (completed_steps % 25 == 0 or completed_steps == total_steps):
+                        progress(completed_steps, total_steps, installation, block)
                     continue
                 if fitted is None or (index - min_train_draws) % refit_every == 0:
                     fitted = _fit(train_rows)
@@ -137,6 +143,9 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
                                   for item in target_rows)
                     evaluated_draws += 1
                 train_rows.extend(target_rows)
+                completed_steps += 1
+                if progress and (completed_steps % 25 == 0 or completed_steps == total_steps):
+                    progress(completed_steps, total_steps, installation, block)
             models[installation][block] = _fit(rows)
             diagnostics[installation][block] = {
                 "draws": len(draw_nos), "walk_forward_draws": evaluated_draws,
