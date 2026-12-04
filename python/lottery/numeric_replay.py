@@ -49,6 +49,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     event_by_no = {event.draw_no: event for event in events}
     eligible = [no for no in sorted(draw_nos) if (start_no is None or no >= start_no)]
     output = []
+    calibration: list[dict] = []
     for index, draw_no in enumerate(eligible):
         try:
             actual = _parse_actual(actuals[draw_no])
@@ -57,7 +58,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         installation = installation_for(draw_no)
         prior_events = [event for event in events if event.draw_no < draw_no]
         # Five ready-made masks are recomputed without the target draw.
-        result = predict(prior_events, draw_no, installation)
+        result = predict(prior_events, draw_no, installation, calibration)
         numeric_by_hypothesis = {key: [set(), set()] for key in HYPOTHESIS_KEYS}
         for row in ROWS:
             source = SOURCE_BY_ROW[row]
@@ -90,6 +91,21 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             "draw_no": draw_no, "installation": installation,
             "predictions": predictions, "actual": actual, "domain": domains,
         })
+        # Calibrate hypothesis 14 only after scoring the current target. These
+        # records therefore become available to later draws, never to this one.
+        event = event_by_no.get(draw_no)
+        if event is not None:
+            for row in ROWS:
+                observed = event.rows.get(row)
+                raw = result.raw_predictions.get(row, {})
+                if observed is None or any(key not in raw for key in ("10", "12", "7", "5")):
+                    continue
+                calibration.append({
+                    "draw_no": draw_no, "row": row, "installation": installation,
+                    "actual": observed,
+                    "probabilities": {key: list(raw[key].bit_probabilities)
+                                      for key in ("10", "12", "7", "5")},
+                })
         if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0):
             progress(index + 1, len(eligible))
     return output
