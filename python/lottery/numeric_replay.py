@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .fsutil import write_text
 
-from .binary_analysis import ROWS, events_from_history, installation_for, predict, restore_missing_events
+from .binary_analysis import ROWS, _row_history_window, events_from_history, installation_for, predict, restore_missing_events
 from .history import dec
 
 
@@ -187,10 +187,13 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             prior_by_installation.setdefault(event.installation, []).append(event)
             event_cursor += 1
 
-        # All five base hypotheses are bounded by <=1,000 transitions.
-        # Keep 1,001 installation events so the oldest required transition survives.
-        context = prior_by_installation.get(installation, [])[-1001:]
-        result = predict(context, draw_no, installation, calibration)
+        # Build exact per-row contexts: 1,000 valid adjacent transitions may
+        # span more than 1,001 events when a source has missing predictions.
+        row_histories = {
+            row: _row_history_window(prior_by_installation.get(installation, []), row, installation)
+            for row in ROWS
+        }
+        result = predict([], draw_no, installation, calibration, row_histories=row_histories)
         numeric_by_hypothesis = {key: [set(), set()] for key in HYPOTHESIS_KEYS}
         for row in ROWS:
             source = SOURCE_BY_ROW[row]
@@ -256,8 +259,12 @@ def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
     for event in events:
         if event.draw_no >= target_draw:
             break
-        prior = prior_by_installation.get(event.installation, [])[-1001:]
-        result = predict(prior, event.draw_no, event.installation, calibration)
+        row_histories = {
+            row: _row_history_window(prior_by_installation.get(event.installation, []), row, event.installation)
+            for row in ROWS
+        }
+        result = predict([], event.draw_no, event.installation, calibration,
+                         row_histories=row_histories)
         prior_by_installation.setdefault(event.installation, []).append(event)
         for row in ROWS:
             observed = event.rows.get(row)
