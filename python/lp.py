@@ -1860,6 +1860,8 @@ def cmd_numeric_train(args) -> None:
         try:
             lock = json.loads(lock_path.read_text(encoding="utf-8"))
             pid = int(lock.get("pid", 0))
+            if pid <= 0:
+                raise ProcessLookupError
             os.kill(pid, 0)
             raise SystemExit(f"Числовое обучение уже выполняется (PID {pid}); второй запуск не запущен.")
         except ProcessLookupError:
