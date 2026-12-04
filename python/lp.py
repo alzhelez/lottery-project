@@ -1826,8 +1826,8 @@ def cmd_info(args) -> None:
 def cmd_numeric_train(args) -> None:
     """Resumable incremental training of the independent numeric meta-model."""
     from lottery.history import load as load_history
-    from lottery.numeric_replay import replay_numeric_draws
-    from lottery.numeric_meta import train_walk_forward
+    from lottery.numeric_replay import replay_numeric_draws, _history_prefix_fingerprint
+    from lottery.numeric_meta import train_walk_forward, update_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
 
@@ -1882,25 +1882,41 @@ def cmd_numeric_train(args) -> None:
         except (OSError, ValueError):
             pass
         latest_no = max(int(item["draw_no"]) for item in replay)
-        if (existing and existing.get("version") == 2
-                and int(existing.get("replay_draws") or 0) == len(replay)
-                and int(existing.get("last_no") or 0) == latest_no):
+        prefix_unchanged = bool(
+            existing and existing.get("replay_prefix_fingerprint")
+            and existing.get("version") == 2
+            and existing.get("replay_prefix_fingerprint") ==
+                _history_prefix_fingerprint(history, int(existing.get("last_no") or 0))
+        )
+        no_new_examples = bool(
+            prefix_unchanged
+            and int(existing.get("replay_draws") or 0) == len(replay)
+            and int(existing.get("last_no") or 0) == latest_no
+        )
+        if no_new_examples:
             emit({"type": "progress", "stage": "numeric_up_to_date", "done": len(replay),
                   "total": len(replay), "note": "Новых пригодных тиражей нет; модель не переобучалась"})
             model = existing
         else:
-            emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
-                  "note": "Обновление коэффициентов по накопленной replay-истории"})
-            model = train_walk_forward(
-                replay, min_train_draws=args.min_train_draws, refit_every=args.refit_every,
-                progress=lambda done, count, installation, block: emit({
-                    "type": "progress", "stage": "numeric_fit", "done": done, "total": count,
-                    "installation": installation, "block": int(block) + 1,
-                }),
-            )
+            update_existing = bool(prefix_unchanged and int(existing.get("last_no") or 0) < latest_no)
+            stage = "numeric_incremental_fit" if update_existing else "numeric_fit"
+            emit({"type": "progress", "stage": stage, "done": 0, "total": len(replay),
+                  "note": ("Добавление только новых тиражей к существующим коэффициентам"
+                           if update_existing else "Первичное обучение или перестроение после изменения старой истории")})
+            fit_progress = lambda done, count, installation, block: emit({
+                "type": "progress", "stage": stage, "done": done, "total": count,
+                "installation": installation, "block": int(block) + 1,
+            })
+            if update_existing:
+                model = update_walk_forward(existing, replay, min_train_draws=args.min_train_draws,
+                                             refit_every=args.refit_every, progress=fit_progress)
+            else:
+                model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
+                                           refit_every=args.refit_every, progress=fit_progress)
             model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
                           "replay_draws": len(replay), "refit_every": args.refit_every,
-                          "training_mode": "incremental_replay_cache"})
+                          "training_mode": "incremental_update" if update_existing else "full_rebuild",
+                          "replay_prefix_fingerprint": _history_prefix_fingerprint(history, latest_no)})
             write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
 
         emit({"type": "result", "numeric_model": {
