@@ -1857,6 +1857,22 @@ def cmd_numeric_train(args) -> None:
     say(f"Числовая метамодель обучена: {len(replay)} replay-тиражей, до №{model['last_no']}.")
 
 
+
+def cmd_numeric_diagnostics(args) -> None:
+    from lottery.games import results_dir
+    try:
+        model = json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Числовая метамодель ещё не обучена.")
+    emit({"type": "result", "numeric_diagnostics": {
+        "trained_through": model.get("last_no"), "trained_from": model.get("first_no"),
+        "draws": model.get("draws"), "replay_draws": model.get("replay_draws"),
+        "installations": model.get("installations", []), "diagnostics": model.get("diagnostics", {}),
+        "trained_at": model.get("trained_at"),
+    }})
+
+
+
 def cmd_numeric_predict(args) -> None:
     """Применить обученную числовую метамодель к пяти текущим числовым прогнозам."""
     from lottery.history import load as load_history, dec
@@ -2054,6 +2070,8 @@ def main() -> None:
     p.add_argument("--game", required=True)
     p.add_argument("--min-train-draws", type=int, default=30)
     p.add_argument("--refit-every", type=int, default=10)
+    p = sub.add_parser("numeric-diagnostics", help="диагностика числовой метамодели")
+    p.add_argument("--game", required=True)
     p = sub.add_parser("numeric-predict", help="числовой прогноз по пяти гипотезам")
     p.add_argument("--game", required=True)
     p.add_argument("--draw-no", type=int, required=True)
@@ -2143,7 +2161,7 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
-                "numeric-train": cmd_numeric_train, "numeric-predict": cmd_numeric_predict,\n                "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
+                "numeric-train": cmd_numeric_train, "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,\n                "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
                 "rules": cmd_rules, "nextdraw": cmd_nextdraw, "chaos": cmd_chaos, "archive": cmd_archive,
