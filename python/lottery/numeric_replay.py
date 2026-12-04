@@ -220,15 +220,16 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
 
 
 def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
-    """Rebuild the causal H14 calibration stream strictly before target_draw."""
+    """Rebuild the latest causal H14 calibration window using bounded contexts."""
     events = restore_missing_events(events_from_history(history))
     calibration: list[dict] = []
-    prior = []
+    prior_by_installation: dict[str, list] = {}
     for event in events:
         if event.draw_no >= target_draw:
             break
+        prior = prior_by_installation.get(event.installation, [])[-1001:]
         result = predict(prior, event.draw_no, event.installation, calibration)
-        prior.append(event)
+        prior_by_installation.setdefault(event.installation, []).append(event)
         for row in ROWS:
             observed = event.rows.get(row)
             raw = result.raw_predictions.get(row, {})
