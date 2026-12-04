@@ -100,6 +100,9 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     calibration: list[dict] = []
     cursor = 0
     checkpoint = Path(checkpoint_path) if checkpoint_path else None
+    chunk_dir = checkpoint.parent / (checkpoint.stem + "_chunks") if checkpoint else None
+    chunk_names: list[str] = []
+    chunked_count = 0
     fingerprint = _fingerprint_seed(history)
     if checkpoint and checkpoint.exists():
         try:
@@ -111,7 +114,15 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                          _history_prefix_fingerprint(history, last_no))
             if prefix_ok:
                 cursor = sum(no <= last_no for no in eligible)
-                output = list(saved.get("replay") or [])
+                chunk_names = list(saved.get("chunks") or [])
+                for chunk_name in chunk_names:
+                    chunk_path = chunk_dir / chunk_name
+                    output.extend(json.loads(chunk_path.read_text(encoding="utf-8")))
+                chunked_count = len(output)
+                # Backward-compatible read for an early single-file checkpoint.
+                if not chunk_names and saved.get("replay"):
+                    output = list(saved.get("replay") or [])
+                    chunked_count = len(output)
                 calibration = list(saved.get("calibration") or [])
                 fingerprint = saved["prefix_fingerprint"]
         except (OSError, ValueError, TypeError):
@@ -132,12 +143,22 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         if not checkpoint or processed <= 0 or processed > len(eligible):
             return
         last_no = eligible[processed - 1]
+        nonlocal chunked_count, chunk_names
+        if chunk_dir is not None:
+            chunk_dir.mkdir(parents=True, exist_ok=True)
+            pending = output[chunked_count:]
+            if pending:
+                chunk_name = f"chunk-{processed:08d}-{last_no}.json"
+                write_text(chunk_dir / chunk_name,
+                           json.dumps(pending, ensure_ascii=False, separators=(",", ":")))
+                chunk_names.append(chunk_name)
+                chunked_count = len(output)
         payload = {
             "version": 1,
             "start_no": start_no,
             "last_draw_no": last_no,
             "prefix_fingerprint": fingerprint,
-            "replay": output,
+            "chunks": chunk_names,
             "calibration": calibration,
             "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
         }
