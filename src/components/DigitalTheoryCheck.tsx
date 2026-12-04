@@ -497,16 +497,34 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               {numericDiagnosticsBusy ? 'Загружаю…' : 'Диагностика числового ИИ'}
             </button>
             {numericJob.running && <span className="muted small">
-              {String(numericJob.job?.progress?.stage ?? 'Подготовка')}: {String(numericJob.job?.progress?.done ?? 0)}
-              {' из '}{String(numericJob.job?.progress?.total ?? '…')}
+              {String(numericJob.job?.progress?.stage ?? 'Подготовка') === 'numeric_replay'
+                ? 'Исторический replay'
+                : String(numericJob.job?.progress?.stage ?? '') === 'numeric_incremental_fit'
+                  ? 'Дообучение коэффициентов'
+                  : String(numericJob.job?.progress?.stage ?? '') === 'numeric_fit'
+                    ? 'Обучение коэффициентов'
+                    : String(numericJob.job?.progress?.stage ?? 'Подготовка')}
+              : {String(numericJob.job?.progress?.done ?? 0)} из {String(numericJob.job?.progress?.total ?? '…')}
+              {Number(numericJob.job?.progress?.total ?? 0) > 0 && (
+                <> · {Math.round(100 * Number(numericJob.job?.progress?.done ?? 0) / Number(numericJob.job?.progress?.total ?? 1))}%</>
+              )}
+              {Number(numericJob.job?.progress?.done ?? 0) > 0 && Number(numericJob.job?.startedAt ?? 0) > 0 && (
+                <> · осталось ~{Math.max(0, Math.ceil(
+                  (Number(numericJob.job?.progress?.total ?? 0) - Number(numericJob.job?.progress?.done ?? 0)) /
+                  (Number(numericJob.job?.progress?.done ?? 1) /
+                    Math.max(0.01, (Date.now() - Number(numericJob.job?.startedAt ?? Date.now())) / 60000))
+                ))} мин</>
+              )}
             </span>}
             {numericJob.job?.status === 'done' && <span className="muted small">
               Обучение завершено до тиража №{String((numericJob.job.result?.numeric_model as Record<string, unknown> | undefined)?.last_no ?? '—')}.
             </span>}
           </div>
           <p className="muted small">
-            После первого внедрения необходимо выполнить полное обучение кнопкой «Обучить числовой ИИ».
-            Для бинарной модели используйте только отдельные кнопки в разделе «Бинарный анализ».
+            Первое обучение строит историю целиком. Последующие запуски продолжают replay с контрольной точки
+            и добавляют только новые тиражи; коэффициенты числовой модели обновляются инкрементально.
+            Ежедневный запуск в 23:45 включается отдельным файлом numeric-schedule-install.bat.
+            Бинарная метамодель не затрагивается.
           </p>
           <div className="modal-actions">
             <button className="btn" type="button" onClick={buildNumericForecast}
