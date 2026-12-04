@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from .binary_analysis import ROWS, events_from_history, installation_for, predict
+from .binary_analysis import ROWS, events_from_history, installation_for, predict, restore_missing_events
 from .history import dec
 
 
@@ -45,7 +45,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         source: {int(no): value for no, value in zip(item.get("nos") or [], item.get("numbers") or [])}
         for source, item in (history.get("sources") or {}).items()
     }
-    events = events_from_history(history)
+    events = restore_missing_events(events_from_history(history))
     event_by_no = {event.draw_no: event for event in events}
     eligible = [no for no in sorted(draw_nos) if (start_no is None or no >= start_no)]
     output = []
@@ -102,7 +102,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
             for row in ROWS:
                 observed = event.rows.get(row)
                 raw = result.raw_predictions.get(row, {})
-                if observed is None or any(key not in raw for key in ("10", "12", "7", "5")):
+                if observed is None or row in event.restored_rows or any(key not in raw for key in ("10", "12", "7", "5")):
                     continue
                 calibration.append({
                     "draw_no": draw_no, "row": row, "installation": installation,
