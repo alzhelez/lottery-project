@@ -131,19 +131,21 @@ class EngineResult:
 def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
     """Conservatively recover missing masks using only earlier events.
 
-    A value is restored only when at least three non-fallback hypotheses agree
-    on the complete 8-bit mask. Otherwise it remains None, never an all-zero mask.
+    The hypotheses use at most 1,000 adjacent transitions. Keep a rolling
+    1,001-event window per installation instead of rebuilding the entire
+    prior-history list for every missing cell.
     """
     restored_history: list[DrawEvent] = []
+    by_installation: dict[str, list[DrawEvent]] = {}
     for event in sorted(events, key=lambda item: item.draw_no):
         rows = dict(event.rows)
         restored = list(event.restored_rows)
+        prior_stream = by_installation.setdefault(event.installation, [])
         if event.installation != "LEGACY" or restored_history:
+            prior = prior_stream[-1001:]
             for row in ROWS:
                 if rows.get(row) is not None:
                     continue
-                prior = [item for item in restored_history
-                         if item.draw_no < event.draw_no]
                 if len(_events(prior, row, event.installation)) < 5:
                     continue
                 candidates = [
@@ -162,9 +164,11 @@ def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
                     best = max(counts, key=counts.get)
                     rows[row] = best
                     restored.append(row)
-        restored_history.append(DrawEvent(
+        restored_event = DrawEvent(
             event.draw_no, event.installation, rows, tuple(sorted(set(restored)))
-        ))
+        )
+        restored_history.append(restored_event)
+        prior_stream.append(restored_event)
     return restored_history
 
 
