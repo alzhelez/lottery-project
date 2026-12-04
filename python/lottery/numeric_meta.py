@@ -1,22 +1,25 @@
-"""Numeric ensemble meta-model for two independent four-number blocks.
+"""Installation-aware numeric meta-model over five ready-made hypotheses.
 
-Consumes ready-made numeric forecasts from five hypotheses. It never encodes
-binary masks and never mixes the two game blocks.
+The two game blocks are fitted and ranked independently. Training examples are
+created from causal historical replays; the actual draw is used only as a label.
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from math import exp
 from typing import Mapping, Sequence
 
-MODEL_VERSION = 1
+MODEL_VERSION = 2
 HYPOTHESES = ("5", "7", "10", "12", "14")
 PICKS_PER_BLOCK = 4
+FEATURE_COUNT = 8
 
 
 def _validate_blocks(blocks: Sequence[Sequence[int]], *, label: str,
                      exact_four: bool = False) -> list[list[int]]:
     if len(blocks) != 2:
         raise ValueError(f"{label}: expected exactly two blocks")
-    result: list[list[int]] = []
+    result = []
     for index, block in enumerate(blocks):
         values = [int(value) for value in block]
         if len(set(values)) != len(values):
@@ -30,8 +33,8 @@ def _validate_blocks(blocks: Sequence[Sequence[int]], *, label: str,
 def candidate_features(number: int, block_index: int,
                        hypothesis_predictions: Mapping[str, Sequence[Sequence[int]]],
                        prior_actuals: Sequence[Sequence[Sequence[int]]]) -> list[float]:
-    """Causal features for one candidate number in one block."""
-    membership: list[float] = []
+    """Causal features for a candidate number in one block."""
+    membership = []
     for hypothesis in HYPOTHESES:
         blocks = hypothesis_predictions.get(hypothesis)
         if blocks is None or len(blocks) != 2:
@@ -44,37 +47,35 @@ def candidate_features(number: int, block_index: int,
     return membership + [sum(membership), recent_rate, lifetime_rate]
 
 
-def make_examples(draws: Sequence[Mapping]) -> dict[str, list[dict]]:
-    """Build candidate-level examples from chronological draws.
-
-    Each draw has predictions (hypothesis -> two blocks), actual (two blocks),
-    and optional domain (two candidate-number lists). Features only use prior
-    actual results; the current result is used only as the supervised label.
-    """
+def make_examples(draws: Sequence[Mapping]) -> dict[str, dict[str, list[dict]]]:
+    """Build per-installation, per-block candidate labels using prior draws only."""
     ordered = sorted(draws, key=lambda item: int(item["draw_no"]))
-    prior_actuals: list[list[list[int]]] = []
-    output = {"0": [], "1": []}
+    prior_by_installation: dict[str, list[list[list[int]]]] = defaultdict(list)
+    output: dict[str, dict[str, list[dict]]] = defaultdict(lambda: {"0": [], "1": []})
     for draw in ordered:
+        installation = str(draw.get("installation") or "LEGACY")
         predictions = {
             key: _validate_blocks(draw["predictions"][key], label=f"hypothesis {key}")
             for key in HYPOTHESES
         }
         actual = _validate_blocks(draw["actual"], label="actual result", exact_four=True)
         domain = draw.get("domain")
-        if domain is None:
+        if domain is None or len(domain) != 2:
             raise ValueError("Each training draw must provide the full candidate domain for both blocks")
-        if len(domain) != 2:
-            raise ValueError("domain must contain exactly two blocks")
+        prior_actuals = prior_by_installation[installation]
         for block_index in range(2):
-            for number in sorted({int(n) for n in domain[block_index]}):
-                output[str(block_index)].append({
+            candidates = sorted({int(n) for n in domain[block_index]})
+            if len(candidates) < PICKS_PER_BLOCK:
+                raise ValueError(f"domain block {block_index + 1} has fewer than four candidates")
+            for number in candidates:
+                output[installation][str(block_index)].append({
                     "draw_no": int(draw["draw_no"]),
                     "features": candidate_features(number, block_index, predictions, prior_actuals),
                     "label": int(number in actual[block_index]),
                     "number": number,
                 })
-        prior_actuals.append(actual)
-    return output
+        prior_by_installation[installation].append(actual)
+    return dict(output)
 
 
 def _fit(samples: Sequence[Mapping]) -> dict | None:
@@ -86,82 +87,85 @@ def _fit(samples: Sequence[Mapping]) -> dict | None:
                                    class_weight="balanced", random_state=17)
         model.fit([item["features"] for item in samples],
                   [int(item["label"]) for item in samples])
-        return {
-            "coef": [float(value) for value in model.coef_[0]],
-            "intercept": float(model.intercept_[0]),
-            "samples": len(samples),
-        }
+        return {"coef": [float(v) for v in model.coef_[0]],
+                "intercept": float(model.intercept_[0]), "samples": len(samples)}
     except (ImportError, ValueError):
         return None
 
 
 def _probability(features: Sequence[float], fitted: Mapping) -> float:
-    from math import exp
-    z = float(fitted["intercept"]) + sum(
-        float(weight) * float(value)
-        for weight, value in zip(fitted["coef"], features)
-    )
+    z = float(fitted["intercept"]) + sum(float(w) * float(v)
+        for w, v in zip(fitted["coef"], features))
     if z >= 0:
         return 1.0 / (1.0 + exp(-z))
     e = exp(z)
     return e / (1.0 + e)
 
 
-def train_walk_forward(draws: Sequence[Mapping], holdout_fraction: float = 0.2) -> dict:
-    """Fit separate models per block; score a chronological tail holdout."""
-    if not 0.05 <= holdout_fraction <= 0.4:
-        raise ValueError("holdout_fraction must be between 0.05 and 0.4")
+def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
+                       refit_every: int = 10) -> dict:
+    """Expanding-window evaluation; refit only on earlier draws, then fit final models."""
+    if min_train_draws < 2 or refit_every < 1:
+        raise ValueError("min_train_draws must be >= 2 and refit_every >= 1")
     ordered = sorted(draws, key=lambda item: int(item["draw_no"]))
     examples = make_examples(ordered)
     models: dict[str, dict | None] = {}
     diagnostics: dict[str, dict] = {}
-    for block in ("0", "1"):
-        rows = examples[block]
-        draw_nos = sorted({int(item["draw_no"]) for item in rows})
-        split_index = max(1, min(len(draw_nos) - 1, int(len(draw_nos) * (1 - holdout_fraction)))) if len(draw_nos) > 1 else 0
-        split_no = draw_nos[split_index] if draw_nos else None
-        train = [item for item in rows if split_no is not None and int(item["draw_no"]) < split_no]
-        holdout = [item for item in rows if split_no is not None and int(item["draw_no"]) >= split_no]
-        holdout_model = _fit(train)
-        scores = []
-        if holdout_model:
-            for item in holdout:
-                p = _probability(item["features"], holdout_model)
-                scores.append((p - int(item["label"])) ** 2)
-        models[block] = _fit(rows)
-        diagnostics[block] = {
-            "samples": len(rows),
-            "holdout_from": split_no,
-            "holdout_samples": len(scores),
-            "holdout_brier": sum(scores) / len(scores) if scores else None,
-        }
+    installations = sorted(examples)
+    for installation in installations:
+        models[installation] = {}
+        diagnostics[installation] = {}
+        for block in ("0", "1"):
+            rows = examples[installation][block]
+            draw_nos = sorted({int(item["draw_no"]) for item in rows})
+            scores = []
+            evaluated_draws = 0
+            fitted = None
+            train_rows = []
+            for index, draw_no in enumerate(draw_nos):
+                if index < min_train_draws:
+                    train_rows.extend(item for item in rows if int(item["draw_no"]) == draw_no)
+                    continue
+                if fitted is None or (index - min_train_draws) % refit_every == 0:
+                    fitted = _fit(train_rows)
+                if fitted:
+                    target_rows = [item for item in rows if int(item["draw_no"]) == draw_no]
+                    scores.extend((_probability(item["features"], fitted) - int(item["label"])) ** 2
+                                  for item in target_rows)
+                    evaluated_draws += 1
+                train_rows.extend(item for item in rows if int(item["draw_no"]) == draw_no)
+            models[installation][block] = _fit(rows)
+            diagnostics[installation][block] = {
+                "draws": len(draw_nos), "walk_forward_draws": evaluated_draws,
+                "walk_forward_samples": len(scores),
+                "walk_forward_brier": sum(scores) / len(scores) if scores else None,
+                "min_train_draws": min_train_draws, "refit_every": refit_every,
+            }
     return {
         "version": MODEL_VERSION,
         "first_no": min((int(d["draw_no"]) for d in ordered), default=None),
         "last_no": max((int(d["draw_no"]) for d in ordered), default=None),
-        "draws": len(ordered),
-        "models": models,
-        "diagnostics": diagnostics,
-        "examples": examples,
+        "draws": len(ordered), "installations": installations,
+        "models": models, "diagnostics": diagnostics,
     }
 
 
 def predict_next(model: Mapping, hypothesis_predictions: Mapping[str, Sequence[Sequence[int]]],
                  prior_actuals: Sequence[Sequence[Sequence[int]]],
-                 domains: Sequence[Sequence[int]]) -> dict:
+                 domains: Sequence[Sequence[int]], installation: str) -> dict:
     """Return exactly four independently selected numbers in each block."""
     if model.get("version") != MODEL_VERSION:
-        raise ValueError("Unsupported numeric meta-model version")
+        raise ValueError("Unsupported numeric meta-model version; retrain the numeric model")
     predictions = {
         key: _validate_blocks(hypothesis_predictions[key], label=f"hypothesis {key}")
         for key in HYPOTHESES
     }
     if len(domains) != 2:
         raise ValueError("domains must contain exactly two blocks")
-    output: list[list[int]] = []
-    probabilities: list[list[dict]] = []
+    fitted_by_block = model.get("models", {}).get(installation, {})
+    output, probabilities = [], []
     for block_index, domain in enumerate(domains):
-        fitted = model.get("models", {}).get(str(block_index))
+        fitted = fitted_by_block.get(str(block_index))
         ranked = []
         for number in sorted({int(value) for value in domain}):
             features = candidate_features(number, block_index, predictions, prior_actuals)
@@ -172,14 +176,8 @@ def predict_next(model: Mapping, hypothesis_predictions: Mapping[str, Sequence[S
         if len(chosen) != PICKS_PER_BLOCK:
             raise ValueError(f"Block {block_index + 1} domain has fewer than four candidates")
         output.append(chosen)
-        probabilities.append([
-            {"number": number, "probability": probability}
-            for probability, number in ranked
-        ])
-    return {
-        "draw_no": None,
-        "blocks": output,
-        "formatted": ",".join(map(str, output[0])) + "|" + ",".join(map(str, output[1])),
-        "probabilities": probabilities,
-        "trained_through": model.get("last_no"),
-    }
+        probabilities.append([{"number": number, "probability": probability}
+                              for probability, number in ranked])
+    return {"draw_no": None, "installation": installation, "blocks": output,
+            "formatted": ",".join(map(str, output[0])) + "|" + ",".join(map(str, output[1])),
+            "probabilities": probabilities, "trained_through": model.get("last_no")}
