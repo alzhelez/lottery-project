@@ -93,3 +93,32 @@ def test_invalid_hypothesis_block_shape_is_rejected():
     draw["predictions"]["5"][1] = [11, 12, 12]
     with pytest.raises(ValueError, match="duplicate numbers"):
         make_examples([draw])
+
+
+def test_historical_replay_builds_five_numeric_hypotheses_from_prior_masks():
+    from lottery.numeric_replay import replay_numeric_draws
+
+    draw_nos = list(range(14689, 14697))
+    actual = ["1,2,3,4|21,22,23,24"] * len(draw_nos)
+    sources = {}
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    for source in source_names:
+        sources[source] = {
+            "nos": draw_nos,
+            "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos),
+        }
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": actual},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": sources,
+    }
+    replay = replay_numeric_draws(history)
+    assert len(replay) == len(draw_nos)
+    assert replay[0]["installation"] == "U1"
+    assert set(replay[0]["predictions"]) == set(HYPOTHESES)
+    assert all(len(replay[0]["predictions"][key]) == 2 for key in HYPOTHESES)
+    assert replay[0]["actual"] == [[1, 2, 3, 4], [21, 22, 23, 24]]
