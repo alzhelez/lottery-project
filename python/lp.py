@@ -1936,19 +1936,28 @@ def cmd_numeric_train(args) -> None:
 
 def cmd_numeric_scheduled(args) -> None:
     """Run incremental numeric updates for selected games from Windows Task Scheduler."""
+    from contextlib import redirect_stdout, redirect_stderr
+
     games = args.game or local_slugs()
     if not games:
         say("Нет активных игр для числового обучения.")
         return
     for game in games:
+        log_path = results_dir(game) / "numeric_meta_schedule.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            cmd_numeric_train(argparse.Namespace(
-                game=game,
-                min_train_draws=args.min_train_draws,
-                refit_every=args.refit_every,
-            ))
+            with log_path.open("a", encoding="utf-8") as log_file:
+                log_file.write(f"\n--- Scheduled numeric update: {datetime.now().isoformat(timespec='seconds')} ---\n")
+                log_file.flush()
+                with redirect_stdout(log_file), redirect_stderr(log_file):
+                    cmd_numeric_train(argparse.Namespace(
+                        game=game,
+                        min_train_draws=args.min_train_draws,
+                        refit_every=args.refit_every,
+                    ))
         except SystemExit as exc:
-            say(f"{game}: обучение пропущено — {exc}")
+            with log_path.open("a", encoding="utf-8") as log_file:
+                log_file.write(f"{game}: обучение пропущено — {exc}\n")
 
 
 def cmd_numeric_diagnostics(args) -> None:
