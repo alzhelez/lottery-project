@@ -150,9 +150,9 @@ def _row_history_window(history: Sequence[DrawEvent], row: str,
 def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
     """Conservatively recover missing masks using only earlier events.
 
-    The hypotheses use at most 1,000 adjacent transitions. Keep a rolling
-    1,001-event window per installation instead of rebuilding the entire
-    prior-history list for every missing cell.
+    The hypotheses use at most 1,000 valid adjacent transitions. Each missing
+    row gets the shortest suffix that still contains its full transition window,
+    which can exceed 1,001 events when observations are sparse.
     """
     restored_history: list[DrawEvent] = []
     by_installation: dict[str, list[DrawEvent]] = {}
