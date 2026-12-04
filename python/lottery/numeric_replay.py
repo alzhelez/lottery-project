@@ -32,32 +32,40 @@ def _parse_actual(value: str) -> list[list[int]]:
     return [sorted(block) for block in blocks]
 
 
-def _history_prefix_fingerprint(history: Mapping, through_no: int) -> str:
-    """Fingerprint only the processed prefix so appended draws can resume incrementally."""
-    draw_data = history.get("draws") or {}
-    nos = [int(no) for no in draw_data.get("nos") or [] if int(no) <= through_no]
-    allowed = set(nos)
+def _fingerprint_seed(history: Mapping) -> str:
     payload = {
         "version": history.get("version"),
         "blocks": history.get("blocks"),
-        "draws": {
-            "nos": nos,
-            "actual": [value for no, value in zip(draw_data.get("nos") or [],
-                                                   draw_data.get("actual") or [])
-                       if int(no) in allowed],
-        },
-        "sources": {
-            source: {
-                "nos": [int(no) for no in item.get("nos") or [] if int(no) in allowed],
-                "numbers": [value for no, value in zip(item.get("nos") or [],
-                                                        item.get("numbers") or [])
-                            if int(no) in allowed],
-            }
-            for source, item in (history.get("sources") or {}).items()
-        },
+        "sources": sorted((history.get("sources") or {}).keys()),
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _advance_fingerprint(digest: str, draw_no: int, actual: object,
+                         source_maps: Mapping[str, Mapping[int, object]]) -> str:
+    record = {
+        "draw_no": int(draw_no),
+        "actual": actual,
+        "sources": {source: values.get(int(draw_no)) for source, values in sorted(source_maps.items())},
+    }
+    encoded = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(bytes.fromhex(digest) + encoded.encode("utf-8")).hexdigest()
+
+
+def _history_prefix_fingerprint(history: Mapping, through_no: int) -> str:
+    """Hash the processed prefix in one pass; appended draws do not invalidate it."""
+    draw_data = history.get("draws") or {}
+    draw_nos = list(map(int, draw_data.get("nos") or []))
+    actuals = dict(zip(draw_nos, draw_data.get("actual") or []))
+    source_maps = {
+        source: {int(no): value for no, value in zip(item.get("nos") or [], item.get("numbers") or [])}
+        for source, item in (history.get("sources") or {}).items()
+    }
+    digest = _fingerprint_seed(history)
+    for draw_no in sorted(no for no in draw_nos if no <= through_no):
+        digest = _advance_fingerprint(digest, draw_no, actuals.get(draw_no), source_maps)
+    return digest
 
 
 def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
@@ -92,6 +100,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     calibration: list[dict] = []
     cursor = 0
     checkpoint = Path(checkpoint_path) if checkpoint_path else None
+    fingerprint = _fingerprint_seed(history)
     if checkpoint and checkpoint.exists():
         try:
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
@@ -103,8 +112,12 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                 cursor = sum(no <= last_no for no in eligible)
                 output = list(saved.get("replay") or [])
                 calibration = list(saved.get("calibration") or [])
+                fingerprint = saved["prefix_fingerprint"]
         except (OSError, ValueError, TypeError):
             cursor, output, calibration = 0, [], []
+            fingerprint = _fingerprint_seed(history)
+    if cursor == 0 and eligible:
+        fingerprint = _history_prefix_fingerprint(history, eligible[0] - 1)
 
     event_cursor = sum(event.draw_no < (eligible[cursor] if cursor < len(eligible) else float("inf"))
                        for event in events)
@@ -121,7 +134,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
         payload = {
             "version": 1,
             "last_draw_no": last_no,
-            "prefix_fingerprint": _history_prefix_fingerprint(history, last_no),
+            "prefix_fingerprint": fingerprint,
             "replay": output,
             "calibration": calibration,
             "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
@@ -130,6 +143,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
 
     for index in range(cursor, len(eligible)):
         draw_no = eligible[index]
+        fingerprint = _advance_fingerprint(fingerprint, draw_no, actuals.get(draw_no), source_maps)
         try:
             actual = _parse_actual(actuals[draw_no])
         except (KeyError, TypeError, ValueError):
