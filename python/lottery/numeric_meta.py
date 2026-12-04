@@ -122,18 +122,21 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
             evaluated_draws = 0
             fitted = None
             train_rows = []
+            rows_by_draw: dict[int, list[dict]] = defaultdict(list)
+            for item in rows:
+                rows_by_draw[int(item["draw_no"])].append(item)
             for index, draw_no in enumerate(draw_nos):
+                target_rows = rows_by_draw[draw_no]
                 if index < min_train_draws:
-                    train_rows.extend(item for item in rows if int(item["draw_no"]) == draw_no)
+                    train_rows.extend(target_rows)
                     continue
                 if fitted is None or (index - min_train_draws) % refit_every == 0:
                     fitted = _fit(train_rows)
                 if fitted:
-                    target_rows = [item for item in rows if int(item["draw_no"]) == draw_no]
                     scores.extend((_probability(item["features"], fitted) - int(item["label"])) ** 2
                                   for item in target_rows)
                     evaluated_draws += 1
-                train_rows.extend(item for item in rows if int(item["draw_no"]) == draw_no)
+                train_rows.extend(target_rows)
             models[installation][block] = _fit(rows)
             diagnostics[installation][block] = {
                 "draws": len(draw_nos), "walk_forward_draws": evaluated_draws,
