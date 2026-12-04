@@ -1876,7 +1876,7 @@ def cmd_numeric_diagnostics(args) -> None:
 def cmd_numeric_predict(args) -> None:
     """Применить обученную числовую метамодель к пяти текущим числовым прогнозам."""
     from lottery.history import load as load_history, dec
-    from lottery.binary_analysis import events_from_history, installation_for, predict as predict_masks
+    from lottery.binary_analysis import events_from_history, installation_for, predict as predict_masks, restore_missing_events
     from lottery.numeric_meta import predict_next
     from lottery.games import results_dir
 
