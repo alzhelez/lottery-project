@@ -186,6 +186,12 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                     "probabilities": {key: list(raw[key].bit_probabilities)
                                       for key in ("10", "12", "7", "5")},
                 })
+            # H14 only consumes the latest 50 records for each row/setup.
+            streams: dict[tuple[str, str], list[dict]] = {}
+            for record in calibration:
+                key = (str(record.get("installation")), str(record.get("row")))
+                streams.setdefault(key, []).append(record)
+            calibration = [record for stream in streams.values() for record in stream[-50:]]
         if checkpoint_every > 0 and ((index + 1) % checkpoint_every == 0 or index == len(eligible) - 1):
             save_checkpoint(index + 1)
         if progress and (index == len(eligible) - 1 or (index + 1) % 25 == 0):
@@ -214,4 +220,9 @@ def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
                 "probabilities": {key: list(raw[key].bit_probabilities)
                                   for key in ("10", "12", "7", "5")},
             })
+        streams: dict[tuple[str, str], list[dict]] = {}
+        for record in calibration:
+            key = (str(record.get("installation")), str(record.get("row")))
+            streams.setdefault(key, []).append(record)
+        calibration = [record for stream in streams.values() for record in stream[-50:]]
     return calibration
