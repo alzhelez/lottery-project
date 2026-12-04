@@ -137,16 +137,18 @@ def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
     """
     restored_history: list[DrawEvent] = []
     by_installation: dict[str, list[DrawEvent]] = {}
+    valid_counts: dict[str, dict[str, int]] = {}
     for event in sorted(events, key=lambda item: item.draw_no):
         rows = dict(event.rows)
         restored = list(event.restored_rows)
         prior_stream = by_installation.setdefault(event.installation, [])
+        row_counts = valid_counts.setdefault(event.installation, {row: 0 for row in ROWS})
         if event.installation != "LEGACY" or restored_history:
             prior = prior_stream[-1001:]
             for row in ROWS:
                 if rows.get(row) is not None:
                     continue
-                if len(_events(prior, row, event.installation)) < 5:
+                if row_counts.get(row, 0) < 5:
                     continue
                 candidates = [
                     hypothesis_10(prior, row, event.installation),
@@ -169,6 +171,9 @@ def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
         )
         restored_history.append(restored_event)
         prior_stream.append(restored_event)
+        for row in ROWS:
+            if validate_value(restored_event.rows.get(row)) is not None:
+                row_counts[row] = row_counts.get(row, 0) + 1
     return restored_history
 
 
