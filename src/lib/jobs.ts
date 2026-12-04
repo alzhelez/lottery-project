@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dataDir, PROJECT_ROOT, resultsFile } from './paths'
 
-export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset' | 'retrain' | 'binary_train'
+export type JobKind = 'fetch' | 'scan' | 'analyze' | 'godmode' | 'auto' | 'rules' | 'chaos' | 'godmode_all' | 'retro' | 'archive' | 'reset' | 'retrain' | 'binary_train' | 'numeric_train'
 export type JobStatus = 'running' | 'done' | 'error' | 'cancelled'
 
 export interface Job {
@@ -131,6 +131,10 @@ function argsFor(kind: JobKind, game: string | null, params: Record<string, unkn
         ...(Number.isInteger(params.start_no) ? ['--start-no', String(params.start_no)] : []),
         ...(params.all_archive === true ? ['--all-archive'] : []),
         ...(params.incremental === true ? ['--incremental'] : [])]
+    case 'numeric_train':
+      return ['numeric-train', '--game', game!,
+        ...(Number.isInteger(params.min_train_draws) ? ['--min-train-draws', String(params.min_train_draws)] : []),
+        ...(Number.isInteger(params.refit_every) ? ['--refit-every', String(params.refit_every)] : [])]
     case 'godmode':
       return ['godmode', '--game', game!, '--budget', String(params.budget ?? 480), ...(params.resume ? ['--resume'] : [])]
     case 'auto':
