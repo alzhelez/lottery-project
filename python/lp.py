@@ -1824,38 +1824,162 @@ def cmd_info(args) -> None:
 
 
 def cmd_numeric_train(args) -> None:
-    """Полное обучение отдельной числовой метамодели по историческому replay."""
+    """Resumable incremental training of the independent numeric meta-model."""
     from lottery.history import load as load_history
-    from lottery.numeric_replay import replay_numeric_draws
-    from lottery.numeric_meta import train_walk_forward
+    from lottery.numeric_replay import replay_numeric_draws, _history_prefix_fingerprint
+    from lottery.numeric_meta import train_walk_forward, update_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
 
     history = load_history(args.game)
     if not history:
         raise SystemExit("История прогнозов ещё не построена. Сначала выполните «Пересчитать предсказания».")
-    emit({"type": "progress", "stage": "numeric_replay", "done": 0, "total": len(history.get("draws", {}).get("nos", []))})
-    replay = replay_numeric_draws(history, progress=lambda done, total: emit({
-        "type": "progress", "stage": "numeric_replay", "done": done, "total": total
-    }))
-    if len(replay) < 10:
-        raise SystemExit(f"Недостаточно пригодных исторических replay-тиражей: {len(replay)}.")
-    emit({"type": "progress", "stage": "numeric_fit", "done": 0, "total": len(replay),
-          "note": "Обучение отдельно по установкам и двум блокам"})
-    model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
-                               refit_every=args.refit_every)
-    model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
-                  "replay_draws": len(replay)})
-    target = results_dir(args.game) / "numeric_meta.json"
-    write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
-    emit({"type": "result", "numeric_model": {
-        "path": str(target), "first_no": model["first_no"], "last_no": model["last_no"],
-        "draws": model["draws"], "replay_draws": len(replay),
-        "installations": model["installations"], "diagnostics": model["diagnostics"],
-        "trained_at": model["trained_at"],
-    }})
-    say(f"Числовая метамодель обучена: {len(replay)} replay-тиражей, до №{model['last_no']}.")
+    folder = results_dir(args.game)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "numeric_meta.json"
+    checkpoint = folder / "numeric_meta_replay_checkpoint.json"
+    lock_path = folder / "numeric_meta.lock"
+    progress_path = folder / "numeric_meta.progress.json"
+    last_progress_write = [0.0]
 
+    def report_progress(payload: dict) -> None:
+        emit(payload)
+        if time.time() - last_progress_write[0] >= 1.0 or payload.get("done") == payload.get("total"):
+            try:
+                write_text(progress_path, json.dumps({
+                    **payload, "updated_at": datetime.now().isoformat(timespec="seconds")
+                }, ensure_ascii=False))
+                last_progress_write[0] = time.time()
+            except OSError:
+                pass
+
+    # One OS-level lock covers UI jobs, scheduled tasks and manual CLI runs.
+    try:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            pid = int(lock.get("pid", 0))
+            if pid <= 0:
+                raise ProcessLookupError
+            os.kill(pid, 0)
+            raise SystemExit(f"Числовое обучение уже выполняется (PID {pid}); второй запуск не запущен.")
+        except OSError as exc:
+            stale_pid = (
+                isinstance(exc, ProcessLookupError)
+                or getattr(exc, "winerror", None) in (87, 1168)
+                or getattr(exc, "errno", None) == 3
+            )
+            if not stale_pid:
+                raise SystemExit("Не удалось проверить numeric_meta.lock; убедитесь, что другое обучение не выполняется.")
+            try:
+                lock_path.unlink()
+            except OSError:
+                raise SystemExit("Обнаружен устаревший lock числового обучения; удалите numeric_meta.lock и повторите запуск.")
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except (ValueError, TypeError):
+            raise SystemExit("Не удалось проверить numeric_meta.lock; убедитесь, что другое обучение не выполняется.")
+    try:
+        with os.fdopen(lock_fd, "w", encoding="utf-8") as lock_file:
+            json.dump({"pid": os.getpid(), "started_at": datetime.now().isoformat(timespec="seconds"),
+                       "game": args.game}, lock_file)
+
+        total = len(history.get("draws", {}).get("nos", []))
+        report_progress({"type": "progress", "stage": "numeric_replay", "done": 0, "total": total,
+                         "note": "Продолжение с контрольной точки, если она существует"})
+        replay = replay_numeric_draws(
+            history,
+            progress=lambda done, count: report_progress({
+                "type": "progress", "stage": "numeric_replay", "done": done, "total": count
+            }),
+            checkpoint_path=checkpoint,
+            checkpoint_every=25,
+        )
+        if len(replay) < 10:
+            raise SystemExit(f"Недостаточно пригодных исторических replay-тиражей: {len(replay)}.")
+
+        existing = None
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        latest_no = max(int(item["draw_no"]) for item in replay)
+        prefix_unchanged = bool(
+            existing and existing.get("replay_prefix_fingerprint")
+            and existing.get("version") == 2
+            and existing.get("replay_prefix_fingerprint") ==
+                _history_prefix_fingerprint(history, int(existing.get("last_no") or 0))
+        )
+        no_new_examples = bool(
+            prefix_unchanged
+            and int(existing.get("replay_draws") or 0) == len(replay)
+            and int(existing.get("last_no") or 0) == latest_no
+        )
+        if no_new_examples:
+            report_progress({"type": "progress", "stage": "numeric_up_to_date", "done": len(replay),
+                             "total": len(replay), "note": "Новых пригодных тиражей нет; модель не переобучалась"})
+            model = existing
+        else:
+            update_existing = bool(prefix_unchanged and int(existing.get("last_no") or 0) < latest_no)
+            stage = "numeric_incremental_fit" if update_existing else "numeric_fit"
+            report_progress({"type": "progress", "stage": stage, "done": 0, "total": len(replay),
+                              "note": ("Добавление только новых тиражей к существующим коэффициентам"
+                                       if update_existing else "Первичное обучение или перестроение после изменения старой истории")})
+            fit_progress = lambda done, count, installation, block: report_progress({
+                "type": "progress", "stage": stage, "done": done, "total": count,
+                "installation": installation, "block": int(block) + 1,
+            })
+            if update_existing:
+                model = update_walk_forward(existing, replay, min_train_draws=args.min_train_draws,
+                                             refit_every=args.refit_every, progress=fit_progress)
+            else:
+                model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
+                                           refit_every=args.refit_every, progress=fit_progress)
+            model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
+                          "replay_draws": len(replay), "refit_every": args.refit_every,
+                          "training_mode": "incremental_update" if update_existing else "full_rebuild",
+                          "replay_prefix_fingerprint": _history_prefix_fingerprint(history, latest_no)})
+            write_text(target, json.dumps(model, ensure_ascii=False, separators=(",", ":")))
+
+        emit({"type": "result", "numeric_model": {
+            "path": str(target), "first_no": model["first_no"], "last_no": model["last_no"],
+            "draws": model["draws"], "replay_draws": len(replay),
+            "installations": model["installations"], "diagnostics": model["diagnostics"],
+            "trained_at": model.get("trained_at"),
+            "resumed_from_checkpoint": checkpoint.exists(),
+        }})
+        say(f"Числовая метамодель готова: {len(replay)} replay-тиражей, до №{model['last_no']}.")
+    finally:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
+
+
+def cmd_numeric_scheduled(args) -> None:
+    """Run incremental numeric updates for selected games from Windows Task Scheduler."""
+    from contextlib import redirect_stdout, redirect_stderr
+
+    games = args.game or local_slugs()
+    if not games:
+        say("Нет активных игр для числового обучения.")
+        return
+    for game in games:
+        log_path = results_dir(game) / "numeric_meta_schedule.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with log_path.open("a", encoding="utf-8") as log_file:
+                log_file.write(f"\n--- Scheduled numeric update: {datetime.now().isoformat(timespec='seconds')} ---\n")
+                log_file.flush()
+                with redirect_stdout(log_file), redirect_stderr(log_file):
+                    cmd_numeric_train(argparse.Namespace(
+                        game=game,
+                        min_train_draws=args.min_train_draws,
+                        refit_every=args.refit_every,
+                    ))
+        except SystemExit as exc:
+            with log_path.open("a", encoding="utf-8") as log_file:
+                log_file.write(f"{game}: обучение пропущено — {exc}\n")
 
 
 def cmd_numeric_diagnostics(args) -> None:
@@ -1894,7 +2018,10 @@ def cmd_numeric_predict(args) -> None:
     target_draw = int(args.draw_no)
     events = events_from_history(history)
     installation = installation_for(target_draw)
-    prior_events = [event for event in events if event.draw_no < target_draw]
+    prior_events = restore_missing_events([
+        event for event in events
+        if event.installation == installation and event.draw_no < target_draw
+    ])
     calibration = calibration_before(history, target_draw)
     mask_result = predict_masks(prior_events, target_draw, installation, calibration)
     rows = incoming.get("rows") or {}
@@ -2070,7 +2197,11 @@ def main() -> None:
     p = sub.add_parser("numeric-train", help="обучение отдельной числовой метамодели")
     p.add_argument("--game", required=True)
     p.add_argument("--min-train-draws", type=int, default=30)
-    p.add_argument("--refit-every", type=int, default=10)
+    p.add_argument("--refit-every", type=int, default=50)
+    p = sub.add_parser("numeric-scheduled", help="ежедневное инкрементальное обучение числовой метамодели")
+    p.add_argument("--game", action="append", help="игра (можно указать несколько раз; по умолчанию — активные игры)")
+    p.add_argument("--min-train-draws", type=int, default=30)
+    p.add_argument("--refit-every", type=int, default=50)
     p = sub.add_parser("numeric-diagnostics", help="диагностика числовой метамодели")
     p.add_argument("--game", required=True)
     p = sub.add_parser("numeric-predict", help="числовой прогноз по пяти гипотезам")
@@ -2162,7 +2293,8 @@ def main() -> None:
     p.add_argument("--out")
     args = parser.parse_args()
     handlers = {"fetch": cmd_fetch, "scan": cmd_scan, "analyze": cmd_analyze, "godmode": cmd_godmode,
-                "numeric-train": cmd_numeric_train, "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,
+                "numeric-train": cmd_numeric_train, "numeric-scheduled": cmd_numeric_scheduled,
+                "numeric-predict": cmd_numeric_predict, "numeric-diagnostics": cmd_numeric_diagnostics,
                 "binary-train": cmd_binary_train, "binary-predict": cmd_binary_predict, "binary-diagnostics": cmd_binary_diagnostics,
                 "info": cmd_info, "journal": cmd_journal, "auto": cmd_auto, "odds": cmd_odds, "retrain": cmd_retrain,
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,

@@ -128,24 +128,47 @@ class EngineResult:
     zero_limiter: dict
 
 
+def _row_history_window(history: Sequence[DrawEvent], row: str,
+                         installation: str, max_transitions: int = 1000) -> list[DrawEvent]:
+    """Keep enough context for the last N valid adjacent transitions of one row."""
+    stream = [event for event in history if event.installation == installation]
+    if len(stream) < 2:
+        return stream
+    found = 0
+    start = 0
+    for index in range(len(stream) - 2, -1, -1):
+        left = validate_value(stream[index].rows.get(row))
+        right = validate_value(stream[index + 1].rows.get(row))
+        if left is not None and right is not None:
+            found += 1
+            if found >= max_transitions:
+                start = index
+                break
+    return stream[start:]
+
+
 def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
     """Conservatively recover missing masks using only earlier events.
 
-    A value is restored only when at least three non-fallback hypotheses agree
-    on the complete 8-bit mask. Otherwise it remains None, never an all-zero mask.
+    The hypotheses use at most 1,000 valid adjacent transitions. Each missing
+    row gets the shortest suffix that still contains its full transition window,
+    which can exceed 1,001 events when observations are sparse.
     """
     restored_history: list[DrawEvent] = []
+    by_installation: dict[str, list[DrawEvent]] = {}
+    valid_counts: dict[str, dict[str, int]] = {}
     for event in sorted(events, key=lambda item: item.draw_no):
         rows = dict(event.rows)
         restored = list(event.restored_rows)
+        prior_stream = by_installation.setdefault(event.installation, [])
+        row_counts = valid_counts.setdefault(event.installation, {row: 0 for row in ROWS})
         if event.installation != "LEGACY" or restored_history:
             for row in ROWS:
                 if rows.get(row) is not None:
                     continue
-                prior = [item for item in restored_history
-                         if item.draw_no < event.draw_no]
-                if len(_events(prior, row, event.installation)) < 5:
+                if row_counts.get(row, 0) < 5:
                     continue
+                prior = _row_history_window(prior_stream, row, event.installation)
                 candidates = [
                     hypothesis_10(prior, row, event.installation),
                     hypothesis_12(prior, row, event.installation),
@@ -162,9 +185,14 @@ def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
                     best = max(counts, key=counts.get)
                     rows[row] = best
                     restored.append(row)
-        restored_history.append(DrawEvent(
+        restored_event = DrawEvent(
             event.draw_no, event.installation, rows, tuple(sorted(set(restored)))
-        ))
+        )
+        restored_history.append(restored_event)
+        prior_stream.append(restored_event)
+        for row in ROWS:
+            if validate_value(restored_event.rows.get(row)) is not None:
+                row_counts[row] = row_counts.get(row, 0) + 1
     return restored_history
 
 
@@ -440,20 +468,28 @@ def _limit_zeros(predictions: dict[str, ModelPrediction], max_zeros: int = MAX_F
 
 def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
             calibration: Sequence[Mapping[str, object]] = (),
-            row_names: Iterable[str] = ROWS) -> EngineResult:
+            row_names: Iterable[str] = ROWS,
+            row_histories: Mapping[str, Sequence[DrawEvent]] | None = None) -> EngineResult:
     """Predict all rows for one target; target outcomes must not be present in history."""
     prior = [event for event in history if event.draw_no < target_draw]
+    rows_to_predict = tuple(row_names)
     raw: dict[str, dict[str, ModelPrediction]] = {}
     final: dict[str, dict[str, ModelPrediction]] = {}
-    for row in row_names:
-        h10 = hypothesis_10(prior, row, installation)
-        h12 = hypothesis_12(prior, row, installation)
-        h7 = hypothesis_7(prior, row, installation)
-        h5 = hypothesis_5(prior, row, installation)
+    calibration_by_row: dict[str, list[Mapping[str, object]]] = {row: [] for row in rows_to_predict}
+    for record in calibration:
+        if (int(record.get("draw_no", 0)) < target_draw
+                and record.get("installation") == installation
+                and record.get("row") in calibration_by_row):
+            calibration_by_row[str(record["row"])].append(record)
+    for row in rows_to_predict:
+        row_prior = row_histories.get(row, prior) if row_histories is not None else prior
+        h10 = hypothesis_10(row_prior, row, installation)
+        h12 = hypothesis_12(row_prior, row, installation)
+        h7 = hypothesis_7(row_prior, row, installation)
+        h5 = hypothesis_5(row_prior, row, installation)
         models = {"10": h10, "12": h12, "7": h7, "5": h5}
-        h14 = hypothesis_14(models, [r for r in calibration
-                                     if int(r.get("draw_no", 0)) < target_draw],
-                             row, installation)
+        # H14 uses only the latest 50 causal calibration records per row/setup.
+        h14 = hypothesis_14(models, calibration_by_row[row][-50:], row, installation)
         raw[row] = {**models, "14": h14}
         final[row] = {key: ModelPrediction(value.bits, list(value.bit_probabilities),
                                            value.zero_probability, dict(value.diagnostics))

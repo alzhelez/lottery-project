@@ -130,3 +130,107 @@ def test_engine_cli_source_is_valid_python():
 
     source = Path(__file__).resolve().parents[2] / "python" / "lp.py"
     ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+
+
+
+def test_numeric_replay_resumes_from_atomic_checkpoint(tmp_path):
+    from lottery.numeric_replay import replay_numeric_draws
+
+    draw_nos = list(range(14689, 14699))
+    actual = ["1,2,3,4|21,22,23,24"] * len(draw_nos)
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    sources = {
+        source: {"nos": draw_nos,
+                 "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos)}
+        for source in source_names
+    }
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": actual},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": sources,
+    }
+    checkpoint = tmp_path / "numeric-replay.json"
+
+    def interrupt(done, total):
+        if done >= 5:
+            raise RuntimeError("simulated interruption")
+
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        replay_numeric_draws(history, progress=interrupt, checkpoint_path=checkpoint,
+                             checkpoint_every=1)
+
+    resumed_progress = []
+    resumed = replay_numeric_draws(
+        history, progress=lambda done, total: resumed_progress.append((done, total)),
+        checkpoint_path=checkpoint, checkpoint_every=1,
+    )
+    fresh = replay_numeric_draws(history)
+    assert resumed == fresh
+    assert resumed_progress[0] == (5, 10)
+
+
+def test_numeric_replay_checkpoint_accepts_appended_draws(tmp_path):
+    from lottery.numeric_replay import replay_numeric_draws
+
+    draw_nos = list(range(14689, 14697))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": ["1,2,3,4|21,22,23,24"] * len(draw_nos)},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos,
+                     "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos)}
+            for source in source_names
+        },
+    }
+    checkpoint = tmp_path / "numeric-replay.json"
+    first = replay_numeric_draws(history, checkpoint_path=checkpoint, checkpoint_every=1)
+    extended_nos = draw_nos + [14697, 14698]
+    extended = {
+        **history,
+        "draws": {"nos": extended_nos,
+                  "actual": ["1,2,3,4|21,22,23,24"] * len(extended_nos)},
+        "sources": {
+            source: {"nos": extended_nos,
+                     "numbers": ["1,2,3,4|21,22,23,24"] * len(extended_nos)}
+            for source in source_names
+        },
+    }
+    progress = []
+    appended = replay_numeric_draws(
+        extended, checkpoint_path=checkpoint, checkpoint_every=1,
+        progress=lambda done, total: progress.append((done, total)),
+    )
+    assert appended[:len(first)] == first
+    assert len(appended) == len(first) + 2
+    assert progress[0] == (len(first), len(extended_nos))
+
+
+
+def test_incremental_numeric_update_keeps_old_diagnostics_and_adds_only_new_draws():
+    from lottery.numeric_meta import update_walk_forward
+
+    initial_draws = [_draw(number, "U1" if number % 2 else "U2") for number in range(1, 61)]
+    complete_draws = initial_draws + [
+        _draw(number, "U1" if number % 2 else "U2") for number in range(61, 81)
+    ]
+    model = train_walk_forward(initial_draws, min_train_draws=10, refit_every=5)
+    before = model["diagnostics"]["U1"]["0"]["walk_forward_draws"]
+    updated = update_walk_forward(model, complete_draws, min_train_draws=10, refit_every=5)
+
+    assert updated["last_no"] == 80
+    assert updated["incremental_from"] == 60
+    assert updated["incremental_draws"] == 20
+    assert updated["diagnostics"]["U1"]["0"]["draws"] == 40
+    assert updated["diagnostics"]["U1"]["0"]["walk_forward_draws"] >= before
+    assert updated["diagnostics"]["U1"]["0"]["evaluation_mode"] == "causal_incremental"
+    assert updated["models"]["U1"]["0"] is not None
+    assert updated["models"]["U1"]["1"] is not None

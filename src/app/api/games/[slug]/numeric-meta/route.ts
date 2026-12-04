@@ -27,7 +27,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
   }
   if (body.action === 'train') {
     return NextResponse.json({ job: startJob('numeric_train', slug, {
-      min_train_draws: 30, refit_every: 10,
+      min_train_draws: 30, refit_every: 50,
     }) })
   }
   if (body.action !== 'predict') {

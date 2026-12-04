@@ -135,3 +135,45 @@ def test_restoration_is_equivalent_when_other_installations_are_filtered(monkeyp
     assert full_target.rows["ФП"] == filtered_target.rows["ФП"] == "01010101"
     assert full_target.restored_rows == filtered_target.restored_rows
 
+
+
+
+def test_prediction_uses_only_latest_50_calibration_records_per_row():
+    from lottery.binary_analysis import DrawEvent, ROWS, predict
+
+    events = [
+        DrawEvent(no, "U1", {row: format((no * 17 + index) % 256, "08b") for index, row in enumerate(ROWS)})
+        for no in range(1, 120)
+    ]
+    calibration = []
+    for no in range(1, 100):
+        for index, row in enumerate(ROWS):
+            calibration.append({
+                "draw_no": no,
+                "row": row,
+                "installation": "U1",
+                "actual": format((no + index) % 256, "08b"),
+                "probabilities": {
+                    key: [((no + index + bit + model_index) % 10) / 10 for bit in range(8)]
+                    for model_index, key in enumerate(("10", "12", "7", "5"))
+                },
+            })
+    full = predict(events, 120, "U1", calibration)
+    recent = predict(events, 120, "U1", calibration[-50 * len(ROWS):])
+    for row in ROWS:
+        assert full.final_predictions[row]["14"].bits == recent.final_predictions[row]["14"].bits
+        assert full.final_predictions[row]["14"].bit_probabilities == recent.final_predictions[row]["14"].bit_probabilities
+
+
+
+def test_row_history_window_preserves_1000_valid_transitions_with_sparse_rows():
+    from lottery.binary_analysis import DrawEvent, _adjacent_transitions, _row_history_window
+
+    events = [
+        DrawEvent(no, "U1", {"ФП": "00000000" if no % 3 in (0, 1) else None})
+        for no in range(1, 4001)
+    ]
+    full_transitions = _adjacent_transitions(events, "ФП", "U1")
+    context = _row_history_window(events, "ФП", "U1")
+    assert len(context) > 1001
+    assert _adjacent_transitions(context, "ФП", "U1")[-1000:] == full_transitions[-1000:]
