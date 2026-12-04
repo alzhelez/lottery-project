@@ -1895,7 +1895,8 @@ def cmd_numeric_predict(args) -> None:
     events = events_from_history(history)
     installation = installation_for(target_draw)
     prior_events = [event for event in events if event.draw_no < target_draw]
-    calibration = calibration_before(history, target_draw)\n    mask_result = predict_masks(prior_events, target_draw, installation, calibration)
+    calibration = calibration_before(history, target_draw)
+    mask_result = predict_masks(prior_events, target_draw, installation, calibration)
     rows = incoming.get("rows") or {}
     hypothesis_predictions = {key: [set(), set()] for key in ("5", "7", "10", "12", "14")}
     source_map = {
