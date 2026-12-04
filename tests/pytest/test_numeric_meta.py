@@ -3,26 +3,20 @@ from __future__ import annotations
 import pytest
 
 from lottery.numeric_meta import (
-    HYPOTHESES,
-    candidate_features,
-    make_examples,
-    predict_next,
-    train_walk_forward,
+    HYPOTHESES, candidate_features, make_examples, predict_next, train_walk_forward,
 )
 
 
-def _draw(draw_no: int) -> dict:
+def _draw(draw_no: int, installation: str = "U1") -> dict:
     predictions = {
         key: [
-            [1 + (draw_no + index) % 8, 2 + (draw_no + index) % 8,
-             3 + (draw_no + index) % 8, 4 + (draw_no + index) % 8],
-            [11 + (draw_no + index) % 8, 12 + (draw_no + index) % 8,
-             13 + (draw_no + index) % 8, 14 + (draw_no + index) % 8],
+            sorted({1 + (draw_no + index + j) % 8 for j in range(4)}),
+            sorted({11 + (draw_no + index + j) % 8 for j in range(4)}),
         ]
         for index, key in enumerate(HYPOTHESES)
     }
     return {
-        "draw_no": draw_no,
+        "draw_no": draw_no, "installation": installation,
         "predictions": predictions,
         "actual": [[1, 3, 5, 7], [11, 13, 15, 17]],
         "domain": [list(range(1, 9)), list(range(11, 19))],
@@ -39,36 +33,59 @@ def test_features_keep_blocks_separate_and_have_fixed_shape():
     ]
 
 
-def test_training_requires_fixed_domains_and_does_not_infer_domain_from_actuals():
+def test_training_requires_full_candidate_domains():
     draw = _draw(1)
     del draw["domain"]
     with pytest.raises(ValueError, match="full candidate domain"):
         make_examples([draw])
 
 
-def test_walk_forward_holdout_is_chronological_and_models_are_block_specific():
-    draws = [_draw(number) for number in range(1, 41)]
-    model = train_walk_forward(draws, holdout_fraction=0.2)
+def test_prior_actuals_are_isolated_by_installation():
+    draws = [_draw(1, "U1"), _draw(2, "U2"), _draw(3, "U1")]
+    examples = make_examples(draws)
+    # First U1 and first U2 observations have no prior history from another setup.
+    u1_first = next(x for x in examples["U1"]["0"] if x["draw_no"] == 1 and x["number"] == 1)
+    u2_first = next(x for x in examples["U2"]["0"] if x["draw_no"] == 2 and x["number"] == 1)
+    assert u1_first["features"][-2:] == [0.0, 0.0]
+    assert u2_first["features"][-2:] == [0.0, 0.0]
+
+
+def test_walk_forward_is_expanding_and_models_are_per_installation_and_block():
+    draws = [_draw(number, "U1" if number % 2 else "U2") for number in range(1, 81)]
+    model = train_walk_forward(draws, min_train_draws=10, refit_every=5)
     assert model["first_no"] == 1
-    assert model["last_no"] == 40
-    assert model["diagnostics"]["0"]["holdout_from"] > 1
-    assert model["diagnostics"]["1"]["holdout_from"] > 1
-    assert set(model["models"]) == {"0", "1"}
+    assert model["last_no"] == 80
+    assert set(model["models"]) == {"U1", "U2"}
+    for installation in ("U1", "U2"):
+        assert set(model["models"][installation]) == {"0", "1"}
+        for block in ("0", "1"):
+            diag = model["diagnostics"][installation][block]
+            assert diag["walk_forward_draws"] > 0
+            assert diag["walk_forward_brier"] is not None
+            assert diag["min_train_draws"] == 10
 
 
 def test_prediction_returns_four_numbers_per_independent_block():
-    draws = [_draw(number) for number in range(1, 41)]
-    model = train_walk_forward(draws)
+    draws = [_draw(number, "U1") for number in range(1, 61)]
+    model = train_walk_forward(draws, min_train_draws=10)
     result = predict_next(
-        model,
-        _draw(41)["predictions"],
+        model, _draw(61)["predictions"],
         [[[1, 3, 5, 7], [11, 13, 15, 17]]],
-        [list(range(1, 9)), list(range(11, 19))],
+        [list(range(1, 9)), list(range(11, 19))], "U1",
     )
     assert len(result["blocks"]) == 2
     assert all(len(block) == 4 and len(set(block)) == 4 for block in result["blocks"])
     assert set(result["blocks"][0]).isdisjoint(set(range(11, 19)))
     assert set(result["blocks"][1]).isdisjoint(set(range(1, 9)))
+
+
+def test_wrong_installation_does_not_borrow_another_installation_model():
+    draws = [_draw(number, "U1") for number in range(1, 61)]
+    model = train_walk_forward(draws, min_train_draws=10)
+    result = predict_next(model, _draw(61, "U2")["predictions"], [],
+                          [list(range(1, 9)), list(range(11, 19))], "U2")
+    assert result["installation"] == "U2"
+    assert all(len(block) == 4 for block in result["blocks"])
 
 
 def test_invalid_hypothesis_block_shape_is_rejected():
