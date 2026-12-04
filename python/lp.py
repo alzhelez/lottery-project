@@ -1864,13 +1864,20 @@ def cmd_numeric_train(args) -> None:
                 raise ProcessLookupError
             os.kill(pid, 0)
             raise SystemExit(f"Числовое обучение уже выполняется (PID {pid}); второй запуск не запущен.")
-        except ProcessLookupError:
+        except OSError as exc:
+            stale_pid = (
+                isinstance(exc, ProcessLookupError)
+                or getattr(exc, "winerror", None) in (87, 1168)
+                or getattr(exc, "errno", None) == 3
+            )
+            if not stale_pid:
+                raise SystemExit("Не удалось проверить numeric_meta.lock; убедитесь, что другое обучение не выполняется.")
             try:
                 lock_path.unlink()
             except OSError:
                 raise SystemExit("Обнаружен устаревший lock числового обучения; удалите numeric_meta.lock и повторите запуск.")
             lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except (OSError, ValueError, TypeError):
+        except (ValueError, TypeError):
             raise SystemExit("Не удалось проверить numeric_meta.lock; убедитесь, что другое обучение не выполняется.")
     try:
         with os.fdopen(lock_fd, "w", encoding="utf-8") as lock_file:
