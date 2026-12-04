@@ -162,6 +162,106 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
     }
 
 
+def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
+                        min_train_draws: int = 30, refit_every: int = 50,
+                        progress=None) -> dict:
+    """Append new causal examples without replaying or re-evaluating old targets.
+
+    Existing walk-forward diagnostics are retained. New targets are scored using
+    the last model trained strictly before them; coefficients are periodically
+    refitted on the accumulated examples and finalized once at the end.
+    """
+    if existing.get("version") != MODEL_VERSION:
+        raise ValueError("Unsupported numeric meta-model version; perform a full initial training")
+    if min_train_draws < 2 or refit_every < 1:
+        raise ValueError("min_train_draws must be >= 2 and refit_every >= 1")
+    ordered = sorted(draws, key=lambda item: int(item["draw_no"]))
+    if not ordered:
+        return dict(existing)
+    old_last_no = int(existing.get("last_no") or 0)
+    if max(int(item["draw_no"]) for item in ordered) <= old_last_no:
+        return dict(existing)
+
+    examples = make_examples(ordered)
+    models = {key: dict(value) for key, value in (existing.get("models") or {}).items()}
+    diagnostics = {key: dict(value) for key, value in (existing.get("diagnostics") or {}).items()}
+    installations = sorted(set(models) | set(examples))
+    total_steps = sum(len({int(item["draw_no"]) for item in examples.get(inst, {}).get(block, [])
+                           if int(item["draw_no"]) > old_last_no})
+                      for inst in installations for block in ("0", "1"))
+    completed_steps = 0
+
+    # A newly appearing installation has no prior coefficients. It is safest to
+    # initialize its causal diagnostics with the normal expanding-window routine.
+    if any(inst not in models for inst in installations):
+        return train_walk_forward(ordered, min_train_draws=min_train_draws,
+                                  refit_every=refit_every, progress=progress)
+
+    for installation in installations:
+        models.setdefault(installation, {})
+        diagnostics.setdefault(installation, {})
+        for block in ("0", "1"):
+            rows = examples.get(installation, {}).get(block, [])
+            draw_nos = sorted({int(item["draw_no"]) for item in rows})
+            new_draw_nos = [no for no in draw_nos if no > old_last_no]
+            if not new_draw_nos:
+                continue
+            rows_by_draw: dict[int, list[dict]] = defaultdict(list)
+            for item in rows:
+                rows_by_draw[int(item["draw_no"])].append(item)
+            fitted = models[installation].get(block)
+            previous_diag = diagnostics[installation].get(block, {})
+            old_samples = int(previous_diag.get("walk_forward_samples") or 0)
+            old_draws = int(previous_diag.get("walk_forward_draws") or 0)
+            old_brier = previous_diag.get("walk_forward_brier")
+            score_sum = (float(old_brier) * old_samples) if old_brier is not None else 0.0
+            added_scores = 0
+            added_draws = 0
+
+            for offset, draw_no in enumerate(new_draw_nos, 1):
+                target_rows = rows_by_draw[draw_no]
+                if fitted:
+                    batch = [(_probability(item["features"], fitted) - int(item["label"])) ** 2
+                             for item in target_rows]
+                    score_sum += sum(batch)
+                    added_scores += len(batch)
+                    added_draws += 1
+                completed_steps += 1
+                if progress and (completed_steps % 25 == 0 or completed_steps == total_steps):
+                    progress(completed_steps, total_steps, installation, block)
+                if offset % refit_every == 0:
+                    fitted = _fit([item for item in rows if int(item["draw_no"]) <= draw_no])
+
+            # Final deployment coefficients are fitted once on all available
+            # examples. Historical replay and old walk-forward targets are not repeated.
+            models[installation][block] = _fit(rows)
+            total_samples = old_samples + added_scores
+            diagnostics[installation][block] = {
+                **previous_diag,
+                "draws": len(draw_nos),
+                "walk_forward_draws": old_draws + added_draws,
+                "walk_forward_samples": total_samples,
+                "walk_forward_brier": score_sum / total_samples if total_samples else None,
+                "min_train_draws": min_train_draws,
+                "refit_every": refit_every,
+                "incremental_draws": len(new_draw_nos),
+                "evaluation_mode": "causal_incremental",
+            }
+
+    return {
+        **dict(existing),
+        "version": MODEL_VERSION,
+        "first_no": min(int(item["draw_no"]) for item in ordered),
+        "last_no": max(int(item["draw_no"]) for item in ordered),
+        "draws": len(ordered),
+        "installations": installations,
+        "models": models,
+        "diagnostics": diagnostics,
+        "incremental_from": old_last_no,
+        "incremental_draws": sum(1 for item in ordered if int(item["draw_no"]) > old_last_no),
+    }
+
+
 def predict_next(model: Mapping, hypothesis_predictions: Mapping[str, Sequence[Sequence[int]]],
                  prior_actuals: Sequence[Sequence[Sequence[int]]],
                  domains: Sequence[Sequence[int]], installation: str) -> dict:
