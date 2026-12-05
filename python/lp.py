@@ -2002,6 +2002,7 @@ def cmd_numeric_predict(args) -> None:
     from lottery.history import load as load_history, dec
     from lottery.binary_analysis import events_from_history, installation_for, predict as predict_masks, restore_missing_events
     from lottery.numeric_meta import predict_next
+    from lottery.numeric_replay import calibration_before
     from lottery.games import results_dir
 
     history = load_history(args.game)
