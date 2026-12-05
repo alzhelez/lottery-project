@@ -2023,7 +2023,10 @@ def cmd_numeric_predict(args) -> None:
         event for event in events
         if event.installation == installation and event.draw_no < target_draw
     ])
-    calibration = calibration_before(history, target_draw)
+    calibration = calibration_before(
+        history, target_draw,
+        checkpoint_path=results_dir(args.game) / "numeric_meta_replay_checkpoint.json",
+    )
     mask_result = predict_masks(prior_events, target_draw, installation, calibration)
     rows = incoming.get("rows") or {}
     hypothesis_predictions = {key: [set(), set()] for key in ("5", "7", "10", "12", "14")}

@@ -251,8 +251,29 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
     return output
 
 
-def calibration_before(history: Mapping, target_draw: int) -> list[dict]:
-    """Rebuild the latest causal H14 calibration window using bounded contexts."""
+def calibration_before(history: Mapping, target_draw: int, *,
+                       checkpoint_path: str | Path | None = None) -> list[dict]:
+    """Return causal H14 calibration, reusing a verified completed replay checkpoint.
+
+    For the normal next-draw prediction, training has already produced the exact
+    bounded calibration window. Rebuilding it by replaying every historical
+    event would duplicate hours of work on every prediction.
+    """
+    checkpoint = Path(checkpoint_path) if checkpoint_path else None
+    if checkpoint and checkpoint.exists():
+        try:
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            last_no = int(saved.get("last_draw_no") or 0)
+            prior_nos = [int(no) for no in (history.get("draws", {}).get("nos") or [])
+                         if int(no) < int(target_draw)]
+            if (saved.get("version") == 1 and last_no > 0 and prior_nos
+                    and last_no >= max(prior_nos)
+                    and saved.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, last_no)):
+                return list(saved.get("calibration") or [])
+        except (OSError, ValueError, TypeError):
+            pass
+
     events = restore_missing_events(events_from_history(history))
     calibration: list[dict] = []
     prior_by_installation: dict[str, list] = {}
