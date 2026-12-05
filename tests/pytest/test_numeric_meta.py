@@ -234,3 +234,41 @@ def test_incremental_numeric_update_keeps_old_diagnostics_and_adds_only_new_draw
     assert updated["diagnostics"]["U1"]["0"]["evaluation_mode"] == "causal_incremental"
     assert updated["models"]["U1"]["0"] is not None
     assert updated["models"]["U1"]["1"] is not None
+
+
+
+def test_calibration_before_reuses_verified_completed_replay_checkpoint(tmp_path, monkeypatch):
+    import json
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import calibration_before, _history_prefix_fingerprint
+
+    draw_nos = [14689, 14690, 14691]
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": ["1,2,3,4|21,22,23,24"] * 3},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos,
+                     "numbers": ["1,2,3,4|21,22,23,24"] * 3}
+            for source in source_names
+        },
+    }
+    cached = [{"draw_no": 14691, "row": "ФП", "installation": "U1",
+               "actual": "0000/0000", "probabilities": {}}]
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    checkpoint.write_text(json.dumps({
+        "version": 1,
+        "last_draw_no": 14691,
+        "prefix_fingerprint": _history_prefix_fingerprint(history, 14691),
+        "calibration": cached,
+    }), encoding="utf-8")
+
+    def unexpected_rebuild(*args, **kwargs):
+        raise AssertionError("full historical calibration replay should not run")
+
+    monkeypatch.setattr(replay_module, "events_from_history", unexpected_rebuild)
+    assert calibration_before(history, 14692, checkpoint_path=checkpoint) == cached
