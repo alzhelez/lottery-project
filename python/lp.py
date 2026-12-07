@@ -1884,9 +1884,14 @@ def cmd_numeric_train(args) -> None:
             json.dump({"pid": os.getpid(), "started_at": datetime.now().isoformat(timespec="seconds"),
                        "game": args.game}, lock_file)
 
-        total = len(history.get("draws", {}).get("nos", []))
+        history_draw_nos = sorted(int(no) for no in history.get("draws", {}).get("nos", []))
+        total = len(history_draw_nos)
+        first_draw = history_draw_nos[0] if history_draw_nos else None
+        last_draw = history_draw_nos[-1] if history_draw_nos else None
         report_progress({"type": "progress", "stage": "numeric_replay", "done": 0, "total": total,
-                         "note": "Продолжение с контрольной точки, если она существует"})
+                         "first_draw": first_draw, "last_draw": last_draw,
+                         "note": ("Обрабатываются только реально имеющиеся записи истории; "
+                                  f"диапазон №{first_draw}–{last_draw}")})
         replay = replay_numeric_draws(
             history,
             progress=lambda done, count: report_progress({
