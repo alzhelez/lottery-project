@@ -1830,6 +1830,7 @@ def cmd_numeric_train(args) -> None:
     from lottery.numeric_meta import train_walk_forward, update_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
+    from lottery.process_utils import pid_is_alive
 
     history = load_history(args.game)
     if not history:
@@ -1862,7 +1863,8 @@ def cmd_numeric_train(args) -> None:
             pid = int(lock.get("pid", 0))
             if pid <= 0:
                 raise ProcessLookupError
-            os.kill(pid, 0)
+            if not pid_is_alive(pid):
+                raise ProcessLookupError
             raise SystemExit(f"Числовое обучение уже выполняется (PID {pid}); второй запуск не запущен.")
         except OSError as exc:
             stale_pid = (
