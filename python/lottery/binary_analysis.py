@@ -147,16 +147,23 @@ def _row_history_window(history: Sequence[DrawEvent], row: str,
     return stream[start:]
 
 
-def restore_missing_events(events: Sequence[DrawEvent]) -> list[DrawEvent]:
-    """Conservatively recover missing masks using only earlier events.
+def restore_missing_events(events: Sequence[DrawEvent], *,
+                           prior_events: Sequence[DrawEvent] = ()) -> list[DrawEvent]:
+    """Restore missing masks, optionally seeding state from an earlier event prefix.
 
-    The hypotheses use at most 1,000 valid adjacent transitions. Each missing
-    row gets the shortest suffix that still contains its full transition window,
-    which can exceed 1,001 events when observations are sparse.
+    Supplying ``prior_events`` allows incremental replay to restore only appended
+    events without rebuilding the complete historical event stream.
     """
-    restored_history: list[DrawEvent] = []
     by_installation: dict[str, list[DrawEvent]] = {}
     valid_counts: dict[str, dict[str, int]] = {}
+    for prior in sorted(prior_events, key=lambda item: item.draw_no):
+        stream = by_installation.setdefault(prior.installation, [])
+        stream.append(prior)
+        counts = valid_counts.setdefault(prior.installation, {row: 0 for row in ROWS})
+        for row in ROWS:
+            if validate_value(prior.rows.get(row)) is not None:
+                counts[row] = counts.get(row, 0) + 1
+    restored_history: list[DrawEvent] = []
     for event in sorted(events, key=lambda item: item.draw_no):
         rows = dict(event.rows)
         restored = list(event.restored_rows)
