@@ -173,6 +173,54 @@ def test_numeric_replay_resumes_from_atomic_checkpoint(tmp_path):
     assert resumed_progress[0] == (5, 10)
 
 
+def test_numeric_replay_uses_actual_first_draw_number_and_caches_restored_events(tmp_path, monkeypatch):
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import replay_numeric_draws
+
+    draw_nos = list(range(200, 208))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": ["1,2,3,4|21,22,23,24"] * len(draw_nos)},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos,
+                     "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos)}
+            for source in source_names
+        },
+    }
+    checkpoint = tmp_path / "numeric-replay.json"
+    first = replay_numeric_draws(history, checkpoint_path=checkpoint, checkpoint_every=1)
+    assert [item["draw_no"] for item in first] == draw_nos
+
+    extended_nos = draw_nos + [208, 209]
+    extended = {
+        **history,
+        "draws": {"nos": extended_nos,
+                  "actual": ["1,2,3,4|21,22,23,24"] * len(extended_nos)},
+        "sources": {
+            source: {"nos": extended_nos,
+                     "numbers": ["1,2,3,4|21,22,23,24"] * len(extended_nos)}
+            for source in source_names
+        },
+    }
+    restored_sizes = []
+    original_restore = replay_module.restore_missing_events
+
+    def track_restore(events, **kwargs):
+        restored_sizes.append(len(events))
+        return original_restore(events, **kwargs)
+
+    monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
+    resumed = replay_numeric_draws(extended, checkpoint_path=checkpoint, checkpoint_every=1)
+    assert resumed[:len(first)] == first
+    assert len(resumed) == 10
+    assert restored_sizes == [2]
+
+
 def test_numeric_replay_checkpoint_accepts_appended_draws(tmp_path):
     from lottery.numeric_replay import replay_numeric_draws
 
