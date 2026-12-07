@@ -169,7 +169,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
         restored = list(event.restored_rows)
         prior_stream = by_installation.setdefault(event.installation, [])
         row_counts = valid_counts.setdefault(event.installation, {row: 0 for row in ROWS})
-        if event.installation != "LEGACY" or restored_history:
+        if event.installation != "LEGACY" or restored_history or prior_events:
             for row in ROWS:
                 if rows.get(row) is not None:
                     continue
