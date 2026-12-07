@@ -52,7 +52,7 @@ test('устаревшие игры вынесены в отдельный сп�
   await page.goto('/')
   await expect(page.getByTestId('toggle-obsolete')).toContainText('Устаревшие игры (1)')
   await page.getByTestId('toggle-obsolete').click()
-  await expect(page.getByTestId('obsolete-table').getByTestId('row-duel')).toContainText('дн')
+  await expect(page.getByTestId('obsolete-table').getByTestId('row-duel')).toContainText(/день|дня|дней/)
   await page.getByRole('main').getByRole('link', { name: 'Дуэль' }).click()
   await expect(page.getByTestId('inactive-banner')).toBeVisible()
   await expect(page.getByTestId('next-draw')).toContainText('Игра не проводится')

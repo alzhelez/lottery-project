@@ -492,6 +492,11 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <button className="btn" type="button" onClick={trainNumeric} disabled={numericJob.running}>
               {numericJob.running ? 'Обучение числового ИИ…' : 'Обучить числовой ИИ'}
             </button>
+            {numericJob.running && (
+              <button className="btn btn-ghost" type="button" onClick={() => void numericJob.cancel()}>
+                Остановить обучение
+              </button>
+            )}
             <button className="btn btn-ghost" type="button" onClick={loadNumericDiagnostics}
               disabled={numericDiagnosticsBusy || numericJob.running}>
               {numericDiagnosticsBusy ? 'Загружаю…' : 'Диагностика числового ИИ'}
@@ -507,6 +512,9 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
               : {String(numericJob.job?.progress?.done ?? 0)} из {String(numericJob.job?.progress?.total ?? '…')}
               {Number(numericJob.job?.progress?.total ?? 0) > 0 && (
                 <> · {Math.round(100 * Number(numericJob.job?.progress?.done ?? 0) / Number(numericJob.job?.progress?.total ?? 1))}%</>
+              )}
+              {Number(numericJob.job?.progress?.first_draw ?? 0) > 0 && (
+                <> · архив №{String(numericJob.job?.progress?.first_draw)}–{String(numericJob.job?.progress?.last_draw ?? '…')}</>
               )}
               {Number(numericJob.job?.progress?.done ?? 0) > 0 && Number(numericJob.job?.startedAt ?? 0) > 0 && (
                 <> · осталось ~{Math.max(0, Math.ceil(

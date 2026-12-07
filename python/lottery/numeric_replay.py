@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .fsutil import write_text
 
-from .binary_analysis import ROWS, _row_history_window, events_from_history, installation_for, predict, restore_missing_events
+from .binary_analysis import DrawEvent, ROWS, _row_history_window, events_from_history, installation_for, predict, restore_missing_events
 from .history import dec
 
 
@@ -23,6 +23,17 @@ SOURCE_BY_ROW = {
     "ФП2": "final_v2", "КМ2": "consensus_v2", "РБ2": "godmode_v2", "НВ2": "least_v2",
 }
 HYPOTHESIS_KEYS = ("5", "7", "10", "12", "14")
+
+
+def _event_to_dict(event: DrawEvent) -> dict:
+    return {"draw_no": event.draw_no, "installation": event.installation,
+            "rows": dict(event.rows), "restored_rows": list(event.restored_rows)}
+
+
+def _event_from_dict(value: Mapping) -> DrawEvent:
+    return DrawEvent(int(value["draw_no"]), str(value["installation"]),
+                     dict(value.get("rows") or {}),
+                     tuple(value.get("restored_rows") or ()))
 
 
 def _parse_actual(value: str) -> list[list[int]]:
@@ -138,7 +149,38 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
 
     # Avoid rebuilding restored binary events when the saved replay already covers
     # the complete current history (the common daily "nothing changed" case).
-    events = restore_missing_events(events_from_history(history))
+    # Persist the restored binary event stream separately from numeric replay
+    # chunks. A valid prefix cache lets later incremental runs restore only new
+    # events; without it restore_missing_events would repeat the expensive full
+    # historical synthesis even though the numeric checkpoint had resumed.
+    events: list[DrawEvent] | None = None
+    event_cache = (checkpoint.parent / (checkpoint.stem + "_events.json")) if checkpoint else None
+    if event_cache and event_cache.exists():
+        try:
+            cached = json.loads(event_cache.read_text(encoding="utf-8"))
+            cached_last = int(cached.get("last_draw_no") or 0)
+            latest_history_no = max(draw_nos, default=0)
+            if (cached.get("version") == 1 and cached_last > 0
+                    and cached_last <= latest_history_no
+                    and cached.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, cached_last)):
+                events = [_event_from_dict(item) for item in cached.get("events") or []]
+                raw_new = [event for event in events_from_history(history)
+                           if event.draw_no > cached_last]
+                if raw_new:
+                    events.extend(restore_missing_events(raw_new, prior_events=events))
+        except (OSError, ValueError, TypeError, KeyError):
+            events = None
+    if events is None:
+        events = restore_missing_events(events_from_history(history))
+    if event_cache:
+        latest_event_no = max((event.draw_no for event in events), default=0)
+        if latest_event_no:
+            write_text(event_cache, json.dumps({
+                "version": 1, "last_draw_no": latest_event_no,
+                "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
+                "events": [_event_to_dict(event) for event in events],
+            }, ensure_ascii=False, separators=(",", ":")))
     event_by_no = {event.draw_no: event for event in events}
     event_cursor = sum(event.draw_no < eligible[cursor] for event in events)
     prior_by_installation: dict[str, list] = {}
