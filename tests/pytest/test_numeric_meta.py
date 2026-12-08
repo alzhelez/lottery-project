@@ -320,3 +320,74 @@ def test_calibration_before_reuses_verified_completed_replay_checkpoint(tmp_path
 
     monkeypatch.setattr(replay_module, "events_from_history", unexpected_rebuild)
     assert calibration_before(history, 14692, checkpoint_path=checkpoint) == cached
+
+def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_sidecar(
+    tmp_path, monkeypatch
+):
+    import json
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import calibration_before, replay_numeric_draws
+
+    draw_nos = list(range(14689, 14696))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+
+    def make_history(nos):
+        return {
+            "version": 1,
+            "draws": {
+                "nos": nos,
+                "actual": ["1,2,3,4|21,22,23,24"] * len(nos),
+            },
+            "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+            "sources": {
+                source: {
+                    "nos": nos,
+                    "numbers": ["1,2,3,4|21,22,23,24"] * len(nos),
+                }
+                for source in source_names
+            },
+        }
+
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    initial_history = make_history(draw_nos)
+    replay_numeric_draws(
+        initial_history, checkpoint_path=checkpoint, checkpoint_every=1
+    )
+
+    extended_nos = draw_nos + [14696, 14697, 14698, 14699]
+    extended_history = make_history(extended_nos)
+    expected = calibration_before(extended_history, 14700)
+
+    restored_sizes = []
+    original_restore = replay_module.restore_missing_events
+
+    def track_restore(events, **kwargs):
+        restored_sizes.append(len(events))
+        return original_restore(events, **kwargs)
+
+    monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
+    actual = calibration_before(
+        extended_history, 14700, checkpoint_path=checkpoint
+    )
+
+    assert actual == expected
+    # The event cache was already valid through 14695: only four new events
+    # should be restored, not the complete historical event stream.
+    assert restored_sizes == [4]
+
+    sidecar = checkpoint.with_name(checkpoint.stem + "_calibration.json")
+    saved = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert saved["last_draw_no"] == 14699
+    assert saved["version"] == 1
+
+    def unexpected_rebuild(*args, **kwargs):
+        raise AssertionError("up-to-date calibration sidecar should be reused")
+
+    monkeypatch.setattr(replay_module, "events_from_history", unexpected_rebuild)
+    monkeypatch.setattr(replay_module, "restore_missing_events", unexpected_rebuild)
+    assert calibration_before(
+        extended_history, 14700, checkpoint_path=checkpoint
+    ) == actual

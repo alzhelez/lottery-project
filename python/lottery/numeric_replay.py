@@ -295,54 +295,127 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
 
 def calibration_before(history: Mapping, target_draw: int, *,
                        checkpoint_path: str | Path | None = None) -> list[dict]:
-    """Return causal H14 calibration, reusing a verified completed replay checkpoint.
+    """Return causal H14 calibration, extending verified checkpoints incrementally.
 
-    For the normal next-draw prediction, training has already produced the exact
-    bounded calibration window. Rebuilding it by replaying every historical
-    event would duplicate hours of work on every prediction.
+    The numeric replay checkpoint also tracks completed numeric replay chunks, so
+    prediction must never advance its last_draw_no independently. Incremental
+    prediction calibration is therefore persisted in a separate sidecar file.
     """
     checkpoint = Path(checkpoint_path) if checkpoint_path else None
-    if checkpoint and checkpoint.exists():
-        try:
-            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-            last_no = int(saved.get("last_draw_no") or 0)
-            prior_nos = [int(no) for no in (history.get("draws", {}).get("nos") or [])
-                         if int(no) < int(target_draw)]
-            if (saved.get("version") == 1 and last_no > 0 and prior_nos
-                    and last_no >= max(prior_nos)
-                    and saved.get("prefix_fingerprint") ==
-                    _history_prefix_fingerprint(history, last_no)):
-                return list(saved.get("calibration") or [])
-        except (OSError, ValueError, TypeError):
-            pass
+    draw_nos = [int(no) for no in (history.get("draws", {}).get("nos") or [])
+                if int(no) < int(target_draw)]
+    if not draw_nos:
+        return []
+    latest_prior_no = max(draw_nos)
 
-    events = restore_missing_events(events_from_history(history))
-    calibration: list[dict] = []
-    prior_by_installation: dict[str, list] = {}
+    saved_candidates: list[tuple[int, list[dict], str]] = []
+    if checkpoint:
+        # Prefer the calibration sidecar when it is newer than the numeric replay
+        # checkpoint. The latter must remain untouched until replay chunks catch up.
+        for candidate in (checkpoint.with_name(checkpoint.stem + "_calibration.json"),
+                          checkpoint):
+            try:
+                saved = json.loads(candidate.read_text(encoding="utf-8"))
+                last_no = int(saved.get("last_draw_no") or 0)
+                if (saved.get("version") == 1 and 0 < last_no <= latest_prior_no
+                        and saved.get("prefix_fingerprint") ==
+                        _history_prefix_fingerprint(history, last_no)):
+                    saved_candidates.append((
+                        last_no, list(saved.get("calibration") or []),
+                        saved.get("prefix_fingerprint"),
+                    ))
+            except (OSError, ValueError, TypeError):
+                continue
+
+    if saved_candidates:
+        last_no, calibration, _ = max(saved_candidates, key=lambda item: item[0])
+    else:
+        last_no, calibration = 0, []
+
+    if last_no >= latest_prior_no:
+        return calibration
+
+    # Reuse the restored event cache and restore only the suffix when possible.
+    events: list[DrawEvent] | None = None
+    event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
+                   if checkpoint else None)
+    if event_cache and event_cache.exists():
+        try:
+            cached = json.loads(event_cache.read_text(encoding="utf-8"))
+            cached_last = int(cached.get("last_draw_no") or 0)
+            if (cached.get("version") == 1 and 0 < cached_last <= latest_prior_no
+                    and cached.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, cached_last)):
+                events = [_event_from_dict(item) for item in cached.get("events") or []]
+                raw_new = [event for event in events_from_history(history)
+                           if event.draw_no > cached_last]
+                if raw_new:
+                    events.extend(restore_missing_events(raw_new, prior_events=events))
+        except (OSError, ValueError, TypeError, KeyError):
+            events = None
+
+    if events is None:
+        events = restore_missing_events(events_from_history(history))
+
+    events.sort(key=lambda event: event.draw_no)
+    if event_cache:
+        latest_event_no = max((event.draw_no for event in events), default=0)
+        if latest_event_no:
+            write_text(event_cache, json.dumps({
+                "version": 1,
+                "last_draw_no": latest_event_no,
+                "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
+                "events": [_event_to_dict(event) for event in events],
+            }, ensure_ascii=False, separators=(",", ":")))
+    prior_by_installation: dict[str, list[DrawEvent]] = {}
     for event in events:
-        if event.draw_no >= target_draw:
-            break
+        if event.draw_no <= last_no:
+            prior_by_installation.setdefault(event.installation, []).append(event)
+
+    for event in events:
+        if event.draw_no <= last_no or event.draw_no >= target_draw:
+            continue
         row_histories = {
-            row: _row_history_window(prior_by_installation.get(event.installation, []), row, event.installation)
+            row: _row_history_window(
+                prior_by_installation.get(event.installation, []), row, event.installation
+            )
             for row in ROWS
         }
         result = predict([], event.draw_no, event.installation, calibration,
                          row_histories=row_histories)
-        prior_by_installation.setdefault(event.installation, []).append(event)
+        # Match replay_numeric_draws: restored masks are not ground-truth
+        # calibration labels and must not enter the calibration stream.
         for row in ROWS:
             observed = event.rows.get(row)
             raw = result.raw_predictions.get(row, {})
-            if observed is None or any(key not in raw for key in ("10", "12", "7", "5")):
+            if (observed is None or row in event.restored_rows
+                    or any(key not in raw for key in ("10", "12", "7", "5"))):
                 continue
             calibration.append({
                 "draw_no": event.draw_no, "row": row, "installation": event.installation,
                 "actual": observed,
-                "probabilities": {key: list(raw[key].bit_probabilities)
-                                  for key in ("10", "12", "7", "5")},
+                "probabilities": {
+                    key: list(raw[key].bit_probabilities) for key in ("10", "12", "7", "5")
+                },
             })
         streams: dict[tuple[str, str], list[dict]] = {}
         for record in calibration:
             key = (str(record.get("installation")), str(record.get("row")))
             streams.setdefault(key, []).append(record)
         calibration = [record for stream in streams.values() for record in stream[-50:]]
+        prior_by_installation.setdefault(event.installation, []).append(event)
+
+    if checkpoint:
+        # Persist only calibration progress here. Do not modify the main replay
+        # checkpoint's last_draw_no/chunks, which represent numeric replay output.
+        write_text(
+            checkpoint.with_name(checkpoint.stem + "_calibration.json"),
+            json.dumps({
+                "version": 1,
+                "last_draw_no": latest_prior_no,
+                "prefix_fingerprint": _history_prefix_fingerprint(history, latest_prior_no),
+                "calibration": calibration,
+                "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+            }, ensure_ascii=False, separators=(",", ":")),
+        )
     return calibration
