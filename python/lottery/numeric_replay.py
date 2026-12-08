@@ -181,6 +181,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                 "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
                 "events": [_event_to_dict(event) for event in events],
             }, ensure_ascii=False, separators=(",", ":")))
+    event_by_no = {event.draw_no: event for event in events}
     event_cursor = sum(event.draw_no < eligible[cursor] for event in events)
     prior_by_installation: dict[str, list] = {}
     for event in events[:event_cursor]:
