@@ -358,7 +358,15 @@ def calibration_before(history: Mapping, target_draw: int, *,
         events = restore_missing_events(events_from_history(history))
 
     events.sort(key=lambda event: event.draw_no)
-    event_by_no = {event.draw_no: event for event in events}
+    if event_cache:
+        latest_event_no = max((event.draw_no for event in events), default=0)
+        if latest_event_no:
+            write_text(event_cache, json.dumps({
+                "version": 1,
+                "last_draw_no": latest_event_no,
+                "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
+                "events": [_event_to_dict(event) for event in events],
+            }, ensure_ascii=False, separators=(",", ":")))
     prior_by_installation: dict[str, list[DrawEvent]] = {}
     for event in events:
         if event.draw_no <= last_no:
