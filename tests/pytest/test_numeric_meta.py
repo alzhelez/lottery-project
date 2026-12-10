@@ -362,20 +362,28 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
     expected = calibration_before(extended_history, 14700)
 
     restored_sizes = []
+    converted_suffixes = []
     original_restore = replay_module.restore_missing_events
+    original_events_from_history = replay_module.events_from_history
 
     def track_restore(events, **kwargs):
         restored_sizes.append(len(events))
         return original_restore(events, **kwargs)
 
+    def track_event_conversion(payload, start_no=None):
+        converted_suffixes.append(start_no)
+        return original_events_from_history(payload, start_no=start_no)
+
     monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
+    monkeypatch.setattr(replay_module, "events_from_history", track_event_conversion)
     actual = calibration_before(
         extended_history, 14700, checkpoint_path=checkpoint
     )
 
     assert actual == expected
     # The event cache was already valid through 14695: only four new events
-    # should be restored, not the complete historical event stream.
+    # should be converted and restored, not the complete historical event stream.
+    assert converted_suffixes == [14696]
     assert restored_sizes == [4]
 
     sidecar = checkpoint.with_name(checkpoint.stem + "_calibration.json")

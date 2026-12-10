@@ -418,8 +418,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
-                raw_new = [event for event in events_from_history(history)
-                           if event.draw_no > cached_last]
+                raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
         except (OSError, ValueError, TypeError, KeyError):
