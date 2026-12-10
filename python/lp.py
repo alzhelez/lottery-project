@@ -2007,9 +2007,9 @@ def cmd_numeric_diagnostics(args) -> None:
 def cmd_numeric_predict(args) -> None:
     """Применить обученную числовую метамодель к пяти текущим числовым прогнозам."""
     from lottery.history import load as load_history, dec
-    from lottery.binary_analysis import events_from_history, installation_for, predict as predict_masks, _row_history_window
+    from lottery.binary_analysis import installation_for, predict as predict_masks, _row_history_window
     from lottery.numeric_meta import predict_next
-    from lottery.numeric_replay import calibration_before
+    from lottery.numeric_replay import calibration_before, prediction_events_before
     from lottery.games import results_dir
 
     history = load_history(args.game)
@@ -2024,7 +2024,8 @@ def cmd_numeric_predict(args) -> None:
     except (TypeError, ValueError):
         raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
     target_draw = int(args.draw_no)
-    events = events_from_history(history)
+    checkpoint = results_dir(args.game) / "numeric_meta_replay_checkpoint.json"
+    events = prediction_events_before(history, target_draw, checkpoint_path=checkpoint)
     installation = installation_for(target_draw)
     # The binary engine needs only its bounded transition context. Replaying
     # restore_missing_events over the complete archive here duplicated expensive
@@ -2040,7 +2041,7 @@ def cmd_numeric_predict(args) -> None:
     }
     calibration = calibration_before(
         history, target_draw,
-        checkpoint_path=results_dir(args.game) / "numeric_meta_replay_checkpoint.json",
+        checkpoint_path=checkpoint,
     )
     mask_result = predict_masks([], target_draw, installation, calibration,
                                  row_histories=row_histories)

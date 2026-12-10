@@ -165,8 +165,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
-                raw_new = [event for event in events_from_history(history)
-                           if event.draw_no > cached_last]
+                raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
         except (OSError, ValueError, TypeError, KeyError):
@@ -291,6 +290,78 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                          or (checkpoint_every > 0 and (index + 1) % checkpoint_every == 0)):
             progress(index + 1, len(eligible))
     return output
+
+
+
+def prediction_events_before(history: Mapping, target_draw: int, *,
+                             checkpoint_path: str | Path | None = None) -> list[DrawEvent]:
+    """Load raw prediction events from a verified cache, converting only appended draws.
+
+    This cache intentionally remains separate from the restored training-event cache:
+    live prediction must preserve the same raw observations it used before caching.
+    """
+    prior_nos = [int(no) for no in (history.get("draws", {}).get("nos") or [])
+                 if int(no) < int(target_draw)]
+    if not prior_nos:
+        return []
+    latest_prior_no = max(prior_nos)
+    checkpoint = Path(checkpoint_path) if checkpoint_path else None
+    cache_path = (checkpoint.with_name(checkpoint.stem + "_prediction_events.json")
+                  if checkpoint else None)
+    events: list[DrawEvent] | None = None
+    cached_last = 0
+
+    if cache_path and cache_path.exists():
+        try:
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))
+            cached_last = int(saved.get("last_draw_no") or 0)
+            if (saved.get("version") == 1 and 0 < cached_last <= latest_prior_no
+                    and saved.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, cached_last)):
+                events = [_event_from_dict(item) for item in saved.get("events") or []]
+                if cached_last < latest_prior_no:
+                    events.extend(events_from_history(history, start_no=cached_last + 1))
+        except (OSError, ValueError, TypeError, KeyError):
+            events = None
+
+    # Numeric training already materializes the complete restored event cache.
+    # Reuse it as the source for raw prediction events, undoing only rows that
+    # were synthesized during restoration. This avoids another full-history
+    # encode_hit_mask pass on the first prediction after training.
+    training_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
+                      if checkpoint else None)
+    if events is None and training_cache and training_cache.exists():
+        try:
+            saved = json.loads(training_cache.read_text(encoding="utf-8"))
+            cached_last = int(saved.get("last_draw_no") or 0)
+            if (saved.get("version") == 1 and 0 < cached_last <= latest_prior_no
+                    and saved.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, cached_last)):
+                events = []
+                for item in saved.get("events") or []:
+                    event = _event_from_dict(item)
+                    rows = dict(event.rows)
+                    for row in event.restored_rows:
+                        rows[row] = None
+                    events.append(DrawEvent(event.draw_no, event.installation, rows))
+                if cached_last < latest_prior_no:
+                    events.extend(events_from_history(history, start_no=cached_last + 1))
+        except (OSError, ValueError, TypeError, KeyError):
+            events = None
+
+    if events is None:
+        events = events_from_history(history)
+
+    events = sorted((event for event in events if event.draw_no < target_draw),
+                    key=lambda event: event.draw_no)
+    if cache_path:
+        write_text(cache_path, json.dumps({
+            "version": 1,
+            "last_draw_no": latest_prior_no,
+            "prefix_fingerprint": _history_prefix_fingerprint(history, latest_prior_no),
+            "events": [_event_to_dict(event) for event in events],
+        }, ensure_ascii=False, separators=(",", ":")))
+    return events
 
 
 def calibration_before(history: Mapping, target_draw: int, *,
