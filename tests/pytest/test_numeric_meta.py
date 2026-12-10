@@ -421,13 +421,13 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
     from lottery.numeric_replay import replay_numeric_draws
     replay_numeric_draws(history, checkpoint_path=checkpoint, checkpoint_every=1)
     original = replay_module.events_from_history
-    initial = prediction_events_before(history, 208, checkpoint_path=checkpoint)
-    assert [event.draw_no for event in initial] == draw_nos
 
     def unexpected_full_rebuild(*args, **kwargs):
         raise AssertionError("verified raw prediction-event cache should be reused")
 
     monkeypatch.setattr(replay_module, "events_from_history", unexpected_full_rebuild)
+    initial = prediction_events_before(history, 208, checkpoint_path=checkpoint)
+    assert [event.draw_no for event in initial] == draw_nos
     cached = prediction_events_before(history, 208, checkpoint_path=checkpoint)
     assert cached == initial
 
