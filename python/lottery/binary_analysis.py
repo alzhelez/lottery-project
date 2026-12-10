@@ -46,7 +46,8 @@ def encode_hit_mask(numbers: str, actual: str) -> str | None:
     return "".join(blocks)
 
 
-def events_from_history(payload: Mapping) -> list["DrawEvent"]:
+def events_from_history(payload: Mapping, start_no: int | None = None) -> list["DrawEvent"]:
+
     """Convert data/history/<game>.json to causal eight-bit events.
 
     Each source row is the hit/miss mask for that method's four picks in each of
@@ -70,6 +71,8 @@ def events_from_history(payload: Mapping) -> list["DrawEvent"]:
     }
     events = []
     for draw_no in sorted(draw_nos):
+        if start_no is not None and int(draw_no) < int(start_no):
+            continue
         actual = actual_by_no.get(draw_no)
         rows = {}
         for row, source in source_map.items():
