@@ -324,6 +324,31 @@ def prediction_events_before(history: Mapping, target_draw: int, *,
         except (OSError, ValueError, TypeError, KeyError):
             events = None
 
+    # Numeric training already materializes the complete restored event cache.
+    # Reuse it as the source for raw prediction events, undoing only rows that
+    # were synthesized during restoration. This avoids another full-history
+    # encode_hit_mask pass on the first prediction after training.
+    training_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
+                      if checkpoint else None)
+    if events is None and training_cache and training_cache.exists():
+        try:
+            saved = json.loads(training_cache.read_text(encoding="utf-8"))
+            cached_last = int(saved.get("last_draw_no") or 0)
+            if (saved.get("version") == 1 and 0 < cached_last <= latest_prior_no
+                    and saved.get("prefix_fingerprint") ==
+                    _history_prefix_fingerprint(history, cached_last)):
+                events = []
+                for item in saved.get("events") or []:
+                    event = _event_from_dict(item)
+                    rows = dict(event.rows)
+                    for row in event.restored_rows:
+                        rows[row] = None
+                    events.append(DrawEvent(event.draw_no, event.installation, rows))
+                if cached_last < latest_prior_no:
+                    events.extend(events_from_history(history, start_no=cached_last + 1))
+        except (OSError, ValueError, TypeError, KeyError):
+            events = None
+
     if events is None:
         events = events_from_history(history)
 
