@@ -418,6 +418,9 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
 
     checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
     history = make_history(draw_nos)
+    from lottery.numeric_replay import replay_numeric_draws
+    replay_numeric_draws(history, checkpoint_path=checkpoint, checkpoint_every=1)
+    original = replay_module.events_from_history
     initial = prediction_events_before(history, 208, checkpoint_path=checkpoint)
     assert [event.draw_no for event in initial] == draw_nos
 
@@ -429,7 +432,6 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
     assert cached == initial
 
     extended = make_history(draw_nos + [208, 209])
-    original = replay_module.events_from_history
     requested_suffixes = []
 
     def track_suffix(payload, start_no=None):
