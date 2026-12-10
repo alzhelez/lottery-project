@@ -391,3 +391,52 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
     assert calibration_before(
         extended_history, 14700, checkpoint_path=checkpoint
     ) == actual
+
+
+def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monkeypatch):
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import prediction_events_before
+
+    draw_nos = list(range(200, 208))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+
+    def make_history(nos):
+        return {
+            "version": 1,
+            "draws": {"nos": nos,
+                      "actual": ["1,2,3,4|21,22,23,24"] * len(nos)},
+            "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+            "sources": {
+                source: {"nos": nos,
+                         "numbers": ["1,2,3,4|21,22,23,24"] * len(nos)}
+                for source in source_names
+            },
+        }
+
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    history = make_history(draw_nos)
+    initial = prediction_events_before(history, 208, checkpoint_path=checkpoint)
+    assert [event.draw_no for event in initial] == draw_nos[:-1]
+
+    def unexpected_full_rebuild(*args, **kwargs):
+        raise AssertionError("verified raw prediction-event cache should be reused")
+
+    monkeypatch.setattr(replay_module, "events_from_history", unexpected_full_rebuild)
+    cached = prediction_events_before(history, 208, checkpoint_path=checkpoint)
+    assert cached == initial
+
+    extended = make_history(draw_nos + [208, 209])
+    original = replay_module.events_from_history
+    requested_suffixes = []
+
+    def track_suffix(payload, start_no=None):
+        requested_suffixes.append(start_no)
+        return original(payload, start_no=start_no)
+
+    monkeypatch.setattr(replay_module, "events_from_history", track_suffix)
+    appended = prediction_events_before(extended, 210, checkpoint_path=checkpoint)
+    assert [event.draw_no for event in appended] == draw_nos + [208, 209]
+    assert requested_suffixes == [208]
