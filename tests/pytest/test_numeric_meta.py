@@ -419,7 +419,7 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
     checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
     history = make_history(draw_nos)
     initial = prediction_events_before(history, 208, checkpoint_path=checkpoint)
-    assert [event.draw_no for event in initial] == draw_nos[:-1]
+    assert [event.draw_no for event in initial] == draw_nos
 
     def unexpected_full_rebuild(*args, **kwargs):
         raise AssertionError("verified raw prediction-event cache should be reused")
