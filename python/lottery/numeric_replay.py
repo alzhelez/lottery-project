@@ -724,8 +724,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     )
     transition_counts = {
         installation: {
-            row: sum(_valid_row_transition(left, right, row)
-                     for left, right in zip(window, list(window)[1:]))
+            row: window.transition_count
             for row, window in row_contexts.items()
         }
         for installation, row_contexts in row_contexts_by_installation.items()
@@ -803,10 +802,4 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     report_phase("process_calibration_events", "completed", process_started,
                  processed_events=len(pending_events))
-    if checkpoint and pending_events and (
-        len(pending_events) % CALIBRATION_CHECKPOINT_EVERY != 0
-    ):
-        # Defensive final write if a future loop change bypasses the in-loop
-        # checkpoint condition for the final event.
-        persist_calibration_checkpoint(pending_events[-1].draw_no, len(pending_events))
     return calibration
