@@ -7,13 +7,16 @@ forecasts for N. The actual result of N is attached only as the training label.
 from __future__ import annotations
 
 from typing import Mapping
+from collections import deque
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from .fsutil import write_text
 
-from .binary_analysis import DrawEvent, ROWS, _row_history_window, events_from_history, installation_for, predict, restore_missing_events
+from .binary_analysis import (DrawEvent, ROWS, _row_history_window, events_from_history,
+                               installation_for, predict, restore_missing_events, validate_value)
 from .history import dec
 
 
@@ -23,6 +26,53 @@ SOURCE_BY_ROW = {
     "ФП2": "final_v2", "КМ2": "consensus_v2", "РБ2": "godmode_v2", "НВ2": "least_v2",
 }
 HYPOTHESIS_KEYS = ("5", "7", "10", "12", "14")
+CALIBRATION_CONTEXT_TRANSITIONS = 1000
+
+
+def _valid_row_transition(left: DrawEvent, right: DrawEvent, row: str) -> bool:
+    return (validate_value(left.rows.get(row)) is not None
+            and validate_value(right.rows.get(row)) is not None)
+
+
+def _build_calibration_contexts(
+    prior_by_installation: Mapping[str, list[DrawEvent]],
+    installations: set[str],
+) -> dict[str, dict[str, deque]]:
+    """Build bounded, per-row rolling contexts once for each active installation."""
+    contexts: dict[str, dict[str, deque]] = {}
+    for installation in installations:
+        prior = prior_by_installation.get(installation, [])
+        row_contexts = {}
+        for row in ROWS:
+            row_events = _row_history_window(prior, row, installation)
+            row_contexts[row] = deque(row_events)
+        contexts[installation] = row_contexts
+    return contexts
+
+
+def _append_calibration_context_event(
+    contexts: dict[str, dict[str, deque]],
+    transition_counts: dict[str, dict[str, int]],
+    event: DrawEvent,
+) -> None:
+    """Advance rolling contexts without rescanning the complete installation history."""
+    installation = event.installation
+    row_contexts = contexts.setdefault(installation, {row: deque() for row in ROWS})
+    counts = transition_counts.setdefault(installation, {row: 0 for row in ROWS})
+    for row in ROWS:
+        window = row_contexts[row]
+        if window and _valid_row_transition(window[-1], event, row):
+            counts[row] += 1
+        window.append(event)
+        while counts[row] > CALIBRATION_CONTEXT_TRANSITIONS:
+            if len(window) >= 2 and _valid_row_transition(window[0], window[1], row):
+                counts[row] -= 1
+            window.popleft()
+        # Match _row_history_window exactly: when the threshold is reached,
+        # discard any leading events before the oldest retained valid transition.
+        while (counts[row] == CALIBRATION_CONTEXT_TRANSITIONS and len(window) >= 2
+               and not _valid_row_transition(window[0], window[1], row)):
+            window.popleft()
 
 
 def _event_to_dict(event: DrawEvent) -> dict:
@@ -366,7 +416,7 @@ def prediction_events_before(history: Mapping, target_draw: int, *,
 
 def calibration_before(history: Mapping, target_draw: int, *,
                        checkpoint_path: str | Path | None = None,
-                       progress=None) -> list[dict]:
+                       progress=None, diagnostics=None) -> list[dict]:
     """Return causal H14 calibration, extending verified checkpoints incrementally.
 
     The numeric replay checkpoint also tracks completed numeric replay chunks, so
@@ -380,6 +430,13 @@ def calibration_before(history: Mapping, target_draw: int, *,
         return []
     latest_prior_no = max(draw_nos)
 
+    def report_phase(name: str, status: str, started: float, **details) -> None:
+        if diagnostics:
+            diagnostics(name, status, round(time.perf_counter() - started, 3),
+                        details or None)
+
+    phase_started = time.perf_counter()
+    report_phase("load_calibration_cache", "running", phase_started)
     saved_candidates: list[tuple[int, list[dict], str]] = []
     if checkpoint:
         # Prefer the calibration sidecar when it is newer than the numeric replay
@@ -398,6 +455,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
                     ))
             except (OSError, ValueError, TypeError):
                 continue
+    report_phase("load_calibration_cache", "completed", phase_started,
+                 valid_candidates=len(saved_candidates))
 
     if saved_candidates:
         last_no, calibration, _ = max(saved_candidates, key=lambda item: item[0])
@@ -408,7 +467,10 @@ def calibration_before(history: Mapping, target_draw: int, *,
         return calibration
 
     # Reuse the restored event cache and restore only the suffix when possible.
+    phase_started = time.perf_counter()
+    report_phase("load_event_cache", "running", phase_started)
     events: list[DrawEvent] | None = None
+    used_event_cache = False
     event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
                    if checkpoint else None)
     if event_cache and event_cache.exists():
@@ -419,6 +481,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
+                used_event_cache = True
                 raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
@@ -429,6 +492,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
         events = restore_missing_events(events_from_history(history))
 
     events.sort(key=lambda event: event.draw_no)
+    report_phase("load_event_cache", "completed", phase_started,
+                 event_count=len(events), cache_reused=used_event_cache)
     if event_cache:
         latest_event_no = max((event.draw_no for event in events), default=0)
         if latest_event_no:
@@ -438,6 +503,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
                 "events": [_event_to_dict(event) for event in events],
             }, ensure_ascii=False, separators=(",", ":")))
+    phase_started = time.perf_counter()
+    report_phase("prepare_calibration_contexts", "running", phase_started)
     prior_by_installation: dict[str, list[DrawEvent]] = {}
     for event in events:
         if event.draw_no <= last_no:
@@ -445,16 +512,34 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     pending_events = [event for event in events
                       if last_no < event.draw_no < target_draw]
+    active_installations = {event.installation for event in pending_events}
+    row_contexts_by_installation = _build_calibration_contexts(
+        prior_by_installation, active_installations
+    )
+    transition_counts = {
+        installation: {
+            row: sum(_valid_row_transition(left, right, row)
+                     for left, right in zip(window, list(window)[1:]))
+            for row, window in row_contexts.items()
+        }
+        for installation, row_contexts in row_contexts_by_installation.items()
+    }
+    report_phase("prepare_calibration_contexts", "completed", phase_started,
+                 pending_events=len(pending_events),
+                 installations=sorted(active_installations))
+    process_started = time.perf_counter()
+    report_phase("process_calibration_events", "running", process_started,
+                 pending_events=len(pending_events))
     for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
             continue
         if progress and (event_index == 1 or event_index % 25 == 0):
             progress(event_index - 1, len(pending_events), event.draw_no)
         row_histories = {
-            row: _row_history_window(
-                prior_by_installation.get(event.installation, []), row, event.installation
-            )
-            for row in ROWS
+            row: list(window)
+            for row, window in row_contexts_by_installation.get(
+                event.installation, {row: deque() for row in ROWS}
+            ).items()
         }
         result = predict([], event.draw_no, event.installation, calibration,
                          row_histories=row_histories)
@@ -478,13 +563,19 @@ def calibration_before(history: Mapping, target_draw: int, *,
             key = (str(record.get("installation")), str(record.get("row")))
             streams.setdefault(key, []).append(record)
         calibration = [record for stream in streams.values() for record in stream[-50:]]
-        prior_by_installation.setdefault(event.installation, []).append(event)
+        _append_calibration_context_event(
+            row_contexts_by_installation, transition_counts, event
+        )
         if progress and (event_index == len(pending_events) or event_index % 25 == 0):
             progress(event_index, len(pending_events), event.draw_no)
 
+    report_phase("process_calibration_events", "completed", process_started,
+                 processed_events=len(pending_events))
     if checkpoint:
         # Persist only calibration progress here. Do not modify the main replay
         # checkpoint's last_draw_no/chunks, which represent numeric replay output.
+        phase_started = time.perf_counter()
+        report_phase("save_calibration_cache", "running", phase_started)
         write_text(
             checkpoint.with_name(checkpoint.stem + "_calibration.json"),
             json.dumps({
@@ -495,4 +586,6 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
             }, ensure_ascii=False, separators=(",", ":")),
         )
+        report_phase("save_calibration_cache", "completed", phase_started,
+                     calibration_records=len(calibration))
     return calibration

@@ -377,13 +377,23 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
     monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
     monkeypatch.setattr(replay_module, "events_from_history", track_event_conversion)
     progress_updates = []
+    diagnostic_updates = []
     actual = calibration_before(
         extended_history, 14700, checkpoint_path=checkpoint,
         progress=lambda done, total, last_no: progress_updates.append((done, total, last_no)),
+        diagnostics=lambda phase, status, elapsed, details=None:
+            diagnostic_updates.append((phase, status, details)),
     )
 
     assert actual == expected
     assert progress_updates == [(0, 4, 14696), (4, 4, 14699)]
+    assert {phase for phase, _status, _details in diagnostic_updates} >= {
+        "load_calibration_cache", "load_event_cache",
+        "prepare_calibration_contexts", "process_calibration_events",
+        "save_calibration_cache",
+    }
+    assert all(status in {"running", "completed"}
+               for _phase, status, _details in diagnostic_updates)
     # The event cache was already valid through 14695: only four new events
     # should be converted and restored, not the complete historical event stream.
     assert converted_suffixes == [14696]
@@ -453,3 +463,39 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
     appended = prediction_events_before(extended, 210, checkpoint_path=checkpoint)
     assert [event.draw_no for event in appended] == draw_nos + [208, 209]
     assert requested_suffixes == [208]
+
+
+def test_calibration_sliding_context_matches_reference_window_with_missing_rows():
+    from lottery.binary_analysis import DrawEvent, ROWS, _row_history_window
+    from lottery.numeric_replay import (
+        _append_calibration_context_event, _build_calibration_contexts,
+        _valid_row_transition,
+    )
+
+    events = []
+    for index in range(1150):
+        rows = {
+            row: (None if (index + row_index * 7) % 29 == 0
+                  else f"{(index * 13 + row_index * 17) % 256:08b}")
+            for row_index, row in enumerate(ROWS)
+        }
+        events.append(DrawEvent(15000 + index, "U1", rows))
+
+    seed = events[:1050]
+    prior_by_installation = {"U1": list(seed)}
+    contexts = _build_calibration_contexts(prior_by_installation, {"U1"})
+    transition_counts = {
+        "U1": {
+            row: sum(_valid_row_transition(left, right, row)
+                     for left, right in zip(contexts["U1"][row],
+                                            list(contexts["U1"][row])[1:]))
+            for row in ROWS
+        }
+    }
+
+    for event in events[1050:]:
+        for row in ROWS:
+            expected = _row_history_window(prior_by_installation["U1"], row, "U1")
+            assert list(contexts["U1"][row]) == expected
+        _append_calibration_context_event(contexts, transition_counts, event)
+        prior_by_installation["U1"].append(event)
