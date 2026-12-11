@@ -697,6 +697,9 @@ def calibration_before(history: Mapping, target_draw: int, *,
         report_phase("reconcile_calibration_cache", "completed", time.perf_counter(),
                      reused=True, first_changed_draw=reconciled_first_changed,
                      calibration_records=len(saved_candidates[-1][1]))
+
+    if saved_candidates:
+        last_no, calibration, _ = max(saved_candidates, key=lambda item: item[0])
     report_phase("load_event_cache", "completed", event_cache_phase_started,
                  cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
