@@ -564,6 +564,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
                    if checkpoint else None)
     cache_rejection_reason = "cache_file_missing"
+    reconciled_first_changed = None
+    reused_prefix_events = 0
     if event_cache and event_cache.exists():
         phase_started = time.perf_counter()
         try:
@@ -581,13 +583,14 @@ def calibration_before(history: Mapping, target_draw: int, *,
             cached = None
 
         if cached is not None:
-            cached_last = int(cached.get("last_draw_no") or 0)
+            try:
+                cached_last = int(cached.get("last_draw_no") or 0)
+            except (TypeError, ValueError):
+                cached_last = 0
             latest_history_no = max(draw_nos, default=0)
             phase_started = time.perf_counter()
             report_phase("validate_event_cache_fingerprint", "running", phase_started,
                          cached_last_draw=cached_last, latest_history_draw=latest_history_no)
-            fingerprint_valid = False
-            fingerprint_reason = None
             if cached.get("version") != 1:
                 fingerprint_reason = "unsupported_cache_version"
             elif cached_last <= 0:
@@ -596,43 +599,48 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 fingerprint_reason = "cache_ahead_of_history"
             else:
                 current_fingerprint = _history_prefix_fingerprint(history, cached_last)
-                if cached.get("prefix_fingerprint") == current_fingerprint:
-                    fingerprint_valid = True
-                    fingerprint_reason = "valid"
-                else:
-                    fingerprint_reason = "prefix_fingerprint_mismatch"
+                fingerprint_reason = (
+                    "valid" if cached.get("prefix_fingerprint") == current_fingerprint
+                    else "prefix_fingerprint_mismatch"
+                )
+            fingerprint_valid = fingerprint_reason == "valid"
             report_phase("validate_event_cache_fingerprint", "completed", phase_started,
                          fingerprint_valid=fingerprint_valid,
                          rejection_reason=fingerprint_reason,
                          cached_last_draw=cached_last,
                          latest_history_draw=latest_history_no)
-            if fingerprint_valid:
-                # Decode failures are cache corruption, but failures during suffix
-                # restoration are algorithm errors and must not be hidden by a
-                # silent full-history rebuild.
+            if fingerprint_reason in {"valid", "prefix_fingerprint_mismatch"}:
                 try:
-                    events = [_event_from_dict(item) for item in cached_items]
-                except (ValueError, TypeError, KeyError) as exc:
-                    cache_rejection_reason = f"cache_decode_error:{type(exc).__name__}"
-                    events = None
-                else:
-                    used_event_cache = True
                     phase_started = time.perf_counter()
                     report_phase("restore_event_cache_suffix", "running", phase_started,
-                                 cached_events=len(events), suffix_start=cached_last + 1)
-                    raw_new = events_from_history(history, start_no=cached_last + 1)
-                    if raw_new:
-                        def report_restore(done, total, draw_no):
-                            report_phase(
-                                "restore_event_cache_suffix", "running", phase_started,
-                                cached_events=len(events), suffix_events=total,
-                                processed_suffix_events=done, last_processed_draw=draw_no,
-                            )
-                        events.extend(restore_missing_events(
-                            raw_new, prior_events=events, progress=report_restore
-                        ))
+                                 cached_events=len(cached_items),
+                                 suffix_start=cached_last + 1,
+                                 reconciliation=not fingerprint_valid)
+                    def report_restore(done, total, draw_no):
+                        report_phase(
+                            "restore_event_cache_suffix", "running", phase_started,
+                            suffix_events=total, processed_suffix_events=done,
+                            last_processed_draw=draw_no,
+                        )
+                    events, reconciled_first_changed, reused_prefix_events = (
+                        _reconcile_event_cache(
+                            cached_items, history, cached_last, latest_history_no,
+                            progress=report_restore,
+                        )
+                    )
+                    used_event_cache = True
+                    cache_rejection_reason = (
+                        "valid" if fingerprint_valid else "prefix_fingerprint_mismatch_reconciled"
+                    )
                     report_phase("restore_event_cache_suffix", "completed", phase_started,
-                                 cached_events=len(events), suffix_events=len(raw_new))
+                                 cached_events=len(cached_items),
+                                 suffix_events=max(0, len(events) - reused_prefix_events),
+                                 first_changed_draw=reconciled_first_changed,
+                                 reused_prefix_events=reused_prefix_events,
+                                 cache_reconciled=not fingerprint_valid)
+                except (ValueError, TypeError, KeyError) as exc:
+                    cache_rejection_reason = f"cache_reconcile_error:{type(exc).__name__}"
+                    events = None
             else:
                 cache_rejection_reason = str(fingerprint_reason)
     if events is None:
