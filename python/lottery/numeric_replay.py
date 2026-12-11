@@ -210,7 +210,6 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
-                used_event_cache = True
                 raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
@@ -477,6 +476,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
+                used_event_cache = True
                 raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
