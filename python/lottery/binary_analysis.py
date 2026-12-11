@@ -451,7 +451,8 @@ def hypothesis_7(history: Sequence[DrawEvent], row: str, installation: str,
 
 def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
                   top_k: int = 30, search_window: int = 1000,
-                  half_life: float = 200.0) -> ModelPrediction:
+                  half_life: float = 200.0,
+                  peer_distance_cache: dict | None = None) -> ModelPrediction:
     """Similarity-weighted historical analogue model over full 8-bit states."""
     own = _events(history, row, installation)
     if not own:
@@ -470,14 +471,22 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
         previous_value = previous_by_draw.get(prev_event.draw_no)
         activity_old = ones(prev_value) + (ones(previous_value) if previous_value is not None else 0)
         d2 = abs(activity_now - activity_old) / 16
-        peer_distances = []
-        for peer in ROWS:
-            if peer == row:
-                continue
-            a = validate_value(current_event.rows.get(peer))
-            b = validate_value(prev_event.rows.get(peer))
-            if a is not None and b is not None:
-                peer_distances.append(hamming(a, b) / 8)
+        pair_key = (current_event.draw_no, prev_event.draw_no)
+        peer_distances_by_row = (
+            peer_distance_cache.get(pair_key) if peer_distance_cache is not None else None
+        )
+        if peer_distances_by_row is None:
+            peer_distances_by_row = {}
+            for peer in ROWS:
+                a = validate_value(current_event.rows.get(peer))
+                b = validate_value(prev_event.rows.get(peer))
+                if a is not None and b is not None:
+                    peer_distances_by_row[peer] = hamming(a, b) / 8
+            if peer_distance_cache is not None:
+                peer_distance_cache[pair_key] = peer_distances_by_row
+        peer_distances = [
+            distance for peer, distance in peer_distances_by_row.items() if peer != row
+        ]
         if len(peer_distances) < 5:
             continue
         d3 = sum(peer_distances) / len(peer_distances)
@@ -630,10 +639,16 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
                 and record.get("installation") == installation
                 and record.get("row") in calibration_by_row):
             calibration_by_row[str(record["row"])].append(record)
+    # H12 compares the same pairs of installation events for multiple rows.
+    # Cache peer-to-peer distances per event pair once per target prediction.
+    h12_peer_distance_cache: dict[tuple[int, int], dict[str, float]] = {}
     for row in rows_to_predict:
         row_prior = row_histories.get(row, prior) if row_histories is not None else prior
         h10 = hypothesis_10(row_prior, row, installation)
-        h12 = hypothesis_12(row_prior, row, installation)
+        h12 = hypothesis_12(
+            row_prior, row, installation,
+            peer_distance_cache=h12_peer_distance_cache,
+        )
         h7 = hypothesis_7(row_prior, row, installation)
         h5 = hypothesis_5(row_prior, row, installation)
         models = {"10": h10, "12": h12, "7": h7, "5": h5}
