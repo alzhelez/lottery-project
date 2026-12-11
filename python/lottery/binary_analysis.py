@@ -519,6 +519,8 @@ def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
     transitions = _adjacent_transitions(history, row, installation)[-window:]
     own_history = _events(history, row, installation)
     current_event = own_history[-1][0] if own_history else None
+    if peer_activity_cache is None:
+        peer_activity_cache = {}
 
     def peer_activity(event: DrawEvent) -> tuple[int, tuple[int, ...]]:
         cached = peer_activity_cache.get(event.draw_no) if peer_activity_cache is not None else None
