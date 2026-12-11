@@ -513,32 +513,52 @@ def hypothesis_12(history: Sequence[DrawEvent], row: str, installation: str,
 
 
 def hypothesis_5(history: Sequence[DrawEvent], row: str, installation: str,
-                 window: int = 1000, min_samples: int = 20) -> ModelPrediction:
+                 window: int = 1000, min_samples: int = 20,
+                 peer_activity_cache: dict | None = None) -> ModelPrediction:
     """Cross-row bit synchronization with activity buckets and H10 fallback."""
     transitions = _adjacent_transitions(history, row, installation)[-window:]
     own_history = _events(history, row, installation)
     current_event = own_history[-1][0] if own_history else None
+
+    def peer_activity(event: DrawEvent) -> tuple[int, tuple[int, ...]]:
+        cached = peer_activity_cache.get(event.draw_no) if peer_activity_cache is not None else None
+        if cached is not None:
+            return cached
+        values = [
+            value for peer in ROWS
+            if (value := validate_value(event.rows.get(peer))) is not None
+        ]
+        result = (
+            len(values),
+            tuple(sum(value[bit] == "1" for value in values) for bit in range(BITS)),
+        )
+        if peer_activity_cache is not None:
+            peer_activity_cache[event.draw_no] = result
+        return result
+
     probs, bits, supports = [], [], []
     for bit in range(BITS):
         samples = []
         for before, own_before, _after, own_after in transitions:
-            peers = [validate_value(before.rows.get(peer)) for peer in ROWS if peer != row]
-            peers = [value for value in peers if value is not None]
-            if len(peers) < 5:
+            peer_count, peer_ones = peer_activity(before)
+            if peer_count - 1 < 5:
                 continue
-            activity = sum(value[bit] == "1" for value in peers)
+            activity = peer_ones[bit] - int(own_before[bit] == "1")
             bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
             samples.append((own_before[bit], bucket, own_after[bit]))
-        current_peers = ([validate_value(current_event.rows.get(peer)) for peer in ROWS if peer != row]
-                         if current_event else [])
-        current_peers = [value for value in current_peers if value is not None]
-        if len(current_peers) < 5 or current_event is None:
+        if current_event is None:
             fallback = hypothesis_10(history, row, installation, window)
             return _prediction(fallback.bits, fallback.bit_probabilities,
                                fallback_used=True, reason="insufficient current peer rows",
                                support_counts=supports)
         current_own = own_history[-1][1][bit]
-        activity = sum(value[bit] == "1" for value in current_peers)
+        peer_count, peer_ones = peer_activity(current_event)
+        if peer_count - 1 < 5:
+            fallback = hypothesis_10(history, row, installation, window)
+            return _prediction(fallback.bits, fallback.bit_probabilities,
+                               fallback_used=True, reason="insufficient current peer rows",
+                               support_counts=supports)
+        activity = peer_ones[bit] - int(current_own == "1")
         bucket = 0 if activity == 0 else 1 if activity <= 2 else 2 if activity <= 4 else 3
         matching = [target for own_bit, peer_bucket, target in samples
                     if own_bit == current_own and peer_bucket == bucket]
@@ -642,6 +662,7 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
     # H12 compares the same pairs of installation events for multiple rows.
     # Cache peer-to-peer distances per event pair once per target prediction.
     h12_peer_distance_cache: dict[tuple[int, int], dict[str, float]] = {}
+    h5_peer_activity_cache: dict[int, tuple[int, tuple[int, ...]]] = {}
     for row in rows_to_predict:
         row_prior = row_histories.get(row, prior) if row_histories is not None else prior
         h10 = hypothesis_10(row_prior, row, installation)
@@ -650,7 +671,10 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
             peer_distance_cache=h12_peer_distance_cache,
         )
         h7 = hypothesis_7(row_prior, row, installation)
-        h5 = hypothesis_5(row_prior, row, installation)
+        h5 = hypothesis_5(
+            row_prior, row, installation,
+            peer_activity_cache=h5_peer_activity_cache,
+        )
         models = {"10": h10, "12": h12, "7": h7, "5": h5}
         # H14 uses only the latest 50 causal calibration records per row/setup.
         h14 = hypothesis_14(models, calibration_by_row[row][-50:], row, installation)
