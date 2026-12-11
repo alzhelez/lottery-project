@@ -415,44 +415,6 @@ def prediction_events_before(history: Mapping, target_draw: int, *,
 
 
 
-def _first_changed_event_draw(cached_items: list[Mapping], history: Mapping,
-                              through_no: int) -> int | None:
-    """Find the earliest changed raw event even when a whole-prefix hash differs.
-
-    The event cache also contains synthesized rows. Those rows are deliberately
-    ignored while comparing unchanged source observations; a newly available raw
-    observation replacing a synthesized row is treated as a change.
-    """
-    raw_events = events_from_history(history)
-    cached_by_no = {}
-    for item in cached_items:
-        event = _event_from_dict(item)
-        cached_by_no[event.draw_no] = event
-    raw_by_no = {event.draw_no: event for event in raw_events
-                 if event.draw_no <= int(through_no)}
-    cached_nos = {no for no in cached_by_no if no <= int(through_no)}
-    raw_nos = set(raw_by_no)
-    differing = cached_nos.symmetric_difference(raw_nos)
-    if differing:
-        return min(differing)
-    for draw_no in sorted(raw_nos):
-        cached = cached_by_no[draw_no]
-        raw = raw_by_no[draw_no]
-        if cached.installation != raw.installation:
-            return draw_no
-        restored = set(cached.restored_rows)
-        for row in ROWS:
-            current_value = raw.rows.get(row)
-            cached_value = cached.rows.get(row)
-            if row in restored:
-                if current_value is not None:
-                    return draw_no
-                continue
-            if cached_value != current_value:
-                return draw_no
-    return None
-
-
 def _reconcile_event_cache(cached_items: list[Mapping], history: Mapping,
                            cached_last: int, latest_history_no: int,
                            progress=None) -> tuple[list[DrawEvent], int | None, int]:
