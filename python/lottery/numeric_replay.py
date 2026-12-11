@@ -476,11 +476,20 @@ def calibration_before(history: Mapping, target_draw: int, *,
     prediction calibration is therefore persisted in a separate sidecar file.
     """
     checkpoint = Path(checkpoint_path) if checkpoint_path else None
-    draw_nos = [int(no) for no in (history.get("draws", {}).get("nos") or [])
-                if int(no) < int(target_draw)]
+    draw_data = history.get("draws") or {}
+    history_draw_values = [int(no) for no in (draw_data.get("nos") or [])]
+    history_draw_nos = sorted(history_draw_values)
+    draw_nos = [no for no in history_draw_nos if no < int(target_draw)]
     if not draw_nos:
         return []
     latest_prior_no = max(draw_nos)
+    actuals = dict(zip(history_draw_values, draw_data.get("actual") or []))
+    source_maps = {
+        source: {int(no): value for no, value in zip(
+            item.get("nos") or [], item.get("numbers") or []
+        )}
+        for source, item in (history.get("sources") or {}).items()
+    }
 
     def report_phase(name: str, status: str, started: float, **details) -> None:
         if diagnostics:
@@ -697,6 +706,24 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     if saved_candidates:
         last_no, calibration, _ = max(saved_candidates, key=lambda item: item[0])
+
+    # Start from one verified prefix digest, then advance it only across newly
+    # processed draws. Re-hashing the complete history at every checkpoint made
+    # checkpoint cost grow quadratically with archive length.
+    fingerprint = _history_prefix_fingerprint(history, last_no) if checkpoint else ""
+    fingerprint_draw_cursor = sum(no <= last_no for no in history_draw_nos)
+
+    def fingerprint_through(through_no: int) -> str:
+        nonlocal fingerprint, fingerprint_draw_cursor
+        while (fingerprint_draw_cursor < len(history_draw_nos)
+               and history_draw_nos[fingerprint_draw_cursor] <= int(through_no)):
+            draw_no = history_draw_nos[fingerprint_draw_cursor]
+            fingerprint = _advance_fingerprint(
+                fingerprint, draw_no, actuals.get(draw_no), source_maps
+            )
+            fingerprint_draw_cursor += 1
+        return fingerprint
+
     report_phase("load_event_cache", "completed", event_cache_phase_started,
                  cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
@@ -762,20 +789,30 @@ def calibration_before(history: Mapping, target_draw: int, *,
         save_started = time.perf_counter()
         report_phase("save_calibration_cache", "running", save_started,
                      checkpoint_draw=through_no, processed_events=processed_events)
+        fingerprint_started = time.perf_counter()
+        prefix_fingerprint = fingerprint_through(through_no)
+        fingerprint_elapsed = round(time.perf_counter() - fingerprint_started, 3)
+        write_started = time.perf_counter()
         write_text(
             checkpoint.with_name(checkpoint.stem + "_calibration.json"),
             json.dumps({
                 "version": 1,
                 "last_draw_no": int(through_no),
-                "prefix_fingerprint": _history_prefix_fingerprint(history, through_no),
+                "prefix_fingerprint": prefix_fingerprint,
                 "calibration": calibration,
                 "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
             }, ensure_ascii=False, separators=(",", ":")),
         )
+        write_elapsed = round(time.perf_counter() - write_started, 3)
         report_phase("save_calibration_cache", "completed", save_started,
                      checkpoint_draw=through_no, processed_events=processed_events,
-                     calibration_records=len(calibration))
+                     calibration_records=len(calibration),
+                     fingerprint_elapsed_seconds=fingerprint_elapsed,
+                     file_write_elapsed_seconds=write_elapsed)
 
+    calibration_peer_activity_cache: dict[int, tuple[int, tuple[int, ...]]] = {}
+    prediction_elapsed = 0.0
+    prediction_calls = 0
     for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
             continue
@@ -788,10 +825,15 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 {row: _RestorationContext((), row, event.installation) for row in ROWS},
             )
             selected_rows = tuple(row for row in ROWS if row in rows_to_calibrate)
+            predict_started = time.perf_counter()
             result = predict(
                 [], event.draw_no, event.installation, calibration,
                 row_names=selected_rows, row_histories=row_histories,
+                peer_activity_cache=calibration_peer_activity_cache,
+                raw_only=True,
             )
+            prediction_elapsed += time.perf_counter() - predict_started
+            prediction_calls += 1
             # Match replay_numeric_draws: restored masks are not ground-truth
             # calibration labels and must not enter the calibration stream.
             for row in selected_rows:
@@ -824,7 +866,16 @@ def calibration_before(history: Mapping, target_draw: int, *,
             persist_calibration_checkpoint(event.draw_no, event_index)
         if progress and (event_index == len(pending_events) or event_index % 25 == 0):
             progress(event_index, len(pending_events), event.draw_no)
+        if (event_index == len(pending_events) or event_index % 25 == 0):
+            report_phase(
+                "process_calibration_events", "running", process_started,
+                pending_events=len(pending_events), processed_events=event_index,
+                prediction_calls=prediction_calls,
+                prediction_elapsed_seconds=round(prediction_elapsed, 3),
+            )
 
     report_phase("process_calibration_events", "completed", process_started,
-                 processed_events=len(pending_events))
+                 processed_events=len(pending_events),
+                 prediction_calls=prediction_calls,
+                 prediction_elapsed_seconds=round(prediction_elapsed, 3))
     return calibration
