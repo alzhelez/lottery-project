@@ -562,3 +562,89 @@ def test_calibration_reconciles_changed_historical_event_without_full_restore(
     assert suffix[-1]["first_changed_draw"] == draw_nos[16]
     assert suffix[-1]["reused_prefix_events"] == 16
     assert restored_sizes == [4]
+
+
+def test_calibration_before_resumes_from_incremental_sidecar_checkpoint(
+    tmp_path, monkeypatch
+):
+    import json
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import calibration_before
+
+    draw_nos = list(range(14689, 14697))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    history = {
+        "version": 1,
+        "draws": {
+            "nos": draw_nos,
+            "actual": ["1,2,3,4|21,22,23,24"] * len(draw_nos),
+        },
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {
+                "nos": draw_nos,
+                "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos),
+            }
+            for source in source_names
+        },
+    }
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    monkeypatch.setattr(replay_module, "CALIBRATION_CHECKPOINT_EVERY", 2)
+    original_predict = replay_module.predict
+    calls = 0
+
+    def interrupt_after_checkpoint(history_arg, draw_no, installation, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise RuntimeError("simulated calibration interruption")
+        return original_predict(
+            history_arg, draw_no, installation, *args, **kwargs
+        )
+
+    monkeypatch.setattr(replay_module, "predict", interrupt_after_checkpoint)
+    with pytest.raises(RuntimeError, match="simulated calibration interruption"):
+        calibration_before(history, 14697, checkpoint_path=checkpoint)
+
+    sidecar = checkpoint.with_name(checkpoint.stem + "_calibration.json")
+    saved = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert saved["last_draw_no"] == 14690
+
+    monkeypatch.setattr(replay_module, "predict", original_predict)
+    resumed_progress = []
+    resumed = calibration_before(
+        history, 14697, checkpoint_path=checkpoint,
+        progress=lambda done, total, last_no:
+            resumed_progress.append((done, total, last_no)),
+    )
+    fresh = calibration_before(history, 14697)
+    assert resumed == fresh
+    assert resumed_progress[0] == (0, 6, 14691)
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["last_draw_no"] == 14696
+
+
+def test_h12_peer_distance_cache_reuses_pairs_without_changing_predictions():
+    from lottery.binary_analysis import DrawEvent, ROWS, hypothesis_12
+
+    events = [
+        DrawEvent(
+            15000 + index, "U1",
+            {
+                row: f"{(index * 29 + row_index * 17) % 256:08b}"
+                for row_index, row in enumerate(ROWS)
+            },
+        )
+        for index in range(20)
+    ]
+    cache = {}
+    for row in ROWS:
+        expected = hypothesis_12(events, row, "U1")
+        actual = hypothesis_12(
+            events, row, "U1", peer_distance_cache=cache
+        )
+        assert actual == expected
+    # Every row shares the same current/candidate event pairs.
+    assert len(cache) == len(events) - 1
