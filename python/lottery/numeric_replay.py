@@ -644,7 +644,19 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 for record in prior_calibration:
                     key = (str(record.get("installation")), str(record.get("row")))
                     streams[key] = streams.get(key, 0) + 1
-                if streams and all(count >= 50 for count in streams.values()):
+                raw_streams: set[tuple[str, str]] = set()
+                for event in events:
+                    if event.draw_no >= reconciled_first_changed:
+                        continue
+                    restored_rows = set(event.restored_rows)
+                    for row in ROWS:
+                        if event.rows.get(row) is not None and row not in restored_rows:
+                            raw_streams.add((str(event.installation), str(row)))
+                # A calibration stream is capped at 50 records. Reusing a
+                # truncated stream is safe only when all raw streams already
+                # have their complete pre-change 50-record window.
+                if (raw_streams and all(streams.get(key, 0) == 50
+                                        for key in raw_streams)):
                     saved_candidates.append((
                         reconciled_first_changed - 1, prior_calibration,
                         candidate_fingerprint,
