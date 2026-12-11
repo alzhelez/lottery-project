@@ -648,3 +648,53 @@ def test_h12_peer_distance_cache_reuses_pairs_without_changing_predictions():
         assert actual == expected
     # Every row shares the same current/candidate event pairs.
     assert len(cache) == len(events) - 1
+
+
+
+def test_calibration_before_predicts_only_records_retained_in_each_stream(monkeypatch):
+    from types import SimpleNamespace
+    import lottery.numeric_replay as replay_module
+    from lottery.binary_analysis import ROWS
+    from lottery.numeric_replay import calibration_before
+
+    draw_nos = list(range(1000, 1060))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    encoded = "1,2,3,4|21,22,23,24"
+    history = {
+        "version": 1,
+        "draws": {
+            "nos": draw_nos,
+            "actual": [encoded] * len(draw_nos),
+        },
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos, "numbers": [encoded] * len(draw_nos)}
+            for source in source_names
+        },
+    }
+
+    predicted_draws = []
+
+    def fast_predict(_history, draw_no, _installation, _calibration,
+                     row_names=ROWS, row_histories=None):
+        predicted_draws.append(draw_no)
+        return SimpleNamespace(raw_predictions={
+            row: {
+                key: SimpleNamespace(bit_probabilities=[0.25] * 8)
+                for key in ("10", "12", "7", "5")
+            }
+            for row in row_names
+        })
+
+    monkeypatch.setattr(replay_module, "predict", fast_predict)
+    calibration = calibration_before(history, 1060)
+
+    assert predicted_draws == draw_nos[-50:]
+    assert len(calibration) == len(ROWS) * 50
+    for row in ROWS:
+        row_records = [record for record in calibration if record["row"] == row]
+        assert len(row_records) == 50
+        assert [record["draw_no"] for record in row_records] == draw_nos[-50:]
