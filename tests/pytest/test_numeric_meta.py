@@ -503,3 +503,62 @@ def test_calibration_sliding_context_matches_reference_window_with_missing_rows(
             assert list(contexts["U1"][row]) == expected
         _append_calibration_context_event(contexts, transition_counts, event)
         prior_by_installation["U1"].append(event)
+
+
+def test_calibration_reconciles_changed_historical_event_without_full_restore(
+    tmp_path, monkeypatch
+):
+    import lottery.numeric_replay as replay_module
+    from lottery.numeric_replay import calibration_before
+
+    draw_nos = list(range(14689, 14709))
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+
+    def make_history(actual_values):
+        return {
+            "version": 1,
+            "draws": {"nos": draw_nos, "actual": actual_values},
+            "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+            "sources": {
+                source: {
+                    "nos": draw_nos,
+                    "numbers": ["1,2,3,4|21,22,23,24"] * len(draw_nos),
+                }
+                for source in source_names
+            },
+        }
+
+    history = make_history(["1,2,3,4|21,22,23,24"] * len(draw_nos))
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    calibration_before(history, 14709, checkpoint_path=checkpoint)
+
+    changed_actuals = ["1,2,3,4|21,22,23,24"] * len(draw_nos)
+    changed_actuals[16] = "5,6,7,8|25,26,27,28"
+    changed_history = make_history(changed_actuals)
+
+    restored_sizes = []
+    original_restore = replay_module.restore_missing_events
+
+    def track_restore(events, **kwargs):
+        restored_sizes.append(len(events))
+        return original_restore(events, **kwargs)
+
+    monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
+    diagnostics = []
+    calibration_before(
+        changed_history, 14709, checkpoint_path=checkpoint,
+        diagnostics=lambda phase, status, elapsed, details=None:
+            diagnostics.append((phase, status, details)),
+    )
+
+    suffix = [
+        details for phase, status, details in diagnostics
+        if phase == "restore_event_cache_suffix" and status == "completed"
+    ]
+    assert suffix
+    assert suffix[-1]["first_changed_draw"] == draw_nos[16]
+    assert suffix[-1]["reused_prefix_events"] == 16
+    assert restored_sizes == [4]

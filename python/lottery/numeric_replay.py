@@ -414,6 +414,55 @@ def prediction_events_before(history: Mapping, target_draw: int, *,
     return events
 
 
+
+def _reconcile_event_cache(cached_items: list[Mapping], history: Mapping,
+                           cached_last: int, latest_history_no: int,
+                           progress=None) -> tuple[list[DrawEvent], int | None, int]:
+    """Reuse an unchanged cached prefix and rebuild only the changed suffix."""
+    cached_events = sorted((_event_from_dict(item) for item in cached_items),
+                           key=lambda event: event.draw_no)
+    raw_events = events_from_history(history)
+    raw_by_no = {event.draw_no: event for event in raw_events}
+    cached_by_no = {event.draw_no: event for event in cached_events}
+    through = min(int(cached_last), int(latest_history_no))
+    differing = set(no for no in raw_by_no if no <= through) ^ set(
+        no for no in cached_by_no if no <= through
+    )
+    first_changed = min(differing) if differing else None
+    if first_changed is None:
+        for draw_no in sorted(no for no in raw_by_no if no <= through):
+            cached = cached_by_no[draw_no]
+            raw = raw_by_no[draw_no]
+            if cached.installation != raw.installation:
+                first_changed = draw_no
+                break
+            restored = set(cached.restored_rows)
+            for row in ROWS:
+                current_value = raw.rows.get(row)
+                if row in restored:
+                    if current_value is not None:
+                        first_changed = draw_no
+                        break
+                elif cached.rows.get(row) != current_value:
+                    first_changed = draw_no
+                    break
+            if first_changed is not None:
+                break
+    if first_changed is None:
+        prefix = cached_events
+        suffix_start = int(cached_last) + 1
+    else:
+        prefix = [event for event in cached_events if event.draw_no < first_changed]
+        suffix_start = first_changed
+    raw_suffix = [event for event in raw_events if event.draw_no >= suffix_start]
+    if raw_suffix:
+        rebuilt = restore_missing_events(raw_suffix, prior_events=prefix, progress=progress)
+    else:
+        rebuilt = []
+    result = prefix + rebuilt
+    result.sort(key=lambda event: event.draw_no)
+    return result, first_changed, len(prefix)
+
 def calibration_before(history: Mapping, target_draw: int, *,
                        checkpoint_path: str | Path | None = None,
                        progress=None, diagnostics=None) -> list[dict]:
@@ -438,6 +487,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     phase_started = time.perf_counter()
     report_phase("load_calibration_cache", "running", phase_started)
     saved_candidates: list[tuple[int, list[dict], str]] = []
+    stale_saved_candidates: list[tuple[int, list[dict], str]] = []
     if checkpoint:
         # Prefer the calibration sidecar when it is newer than the numeric replay
         # checkpoint. The latter must remain untouched until replay chunks catch up.
@@ -446,13 +496,14 @@ def calibration_before(history: Mapping, target_draw: int, *,
             try:
                 saved = json.loads(candidate.read_text(encoding="utf-8"))
                 last_no = int(saved.get("last_draw_no") or 0)
-                if (saved.get("version") == 1 and 0 < last_no <= latest_prior_no
-                        and saved.get("prefix_fingerprint") ==
-                        _history_prefix_fingerprint(history, last_no)):
-                    saved_candidates.append((
+                if saved.get("version") == 1 and 0 < last_no <= latest_prior_no:
+                    candidate = (
                         last_no, list(saved.get("calibration") or []),
                         saved.get("prefix_fingerprint"),
-                    ))
+                    )
+                    stale_saved_candidates.append(candidate)
+                    if saved.get("prefix_fingerprint") == _history_prefix_fingerprint(history, last_no):
+                        saved_candidates.append(candidate)
             except (OSError, ValueError, TypeError):
                 continue
     report_phase("load_calibration_cache", "completed", phase_started,
@@ -477,6 +528,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
                    if checkpoint else None)
     cache_rejection_reason = "cache_file_missing"
+    reconciled_first_changed = None
+    reused_prefix_events = 0
     if event_cache and event_cache.exists():
         phase_started = time.perf_counter()
         try:
@@ -494,13 +547,14 @@ def calibration_before(history: Mapping, target_draw: int, *,
             cached = None
 
         if cached is not None:
-            cached_last = int(cached.get("last_draw_no") or 0)
+            try:
+                cached_last = int(cached.get("last_draw_no") or 0)
+            except (TypeError, ValueError):
+                cached_last = 0
             latest_history_no = max(draw_nos, default=0)
             phase_started = time.perf_counter()
             report_phase("validate_event_cache_fingerprint", "running", phase_started,
                          cached_last_draw=cached_last, latest_history_draw=latest_history_no)
-            fingerprint_valid = False
-            fingerprint_reason = None
             if cached.get("version") != 1:
                 fingerprint_reason = "unsupported_cache_version"
             elif cached_last <= 0:
@@ -509,43 +563,68 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 fingerprint_reason = "cache_ahead_of_history"
             else:
                 current_fingerprint = _history_prefix_fingerprint(history, cached_last)
-                if cached.get("prefix_fingerprint") == current_fingerprint:
-                    fingerprint_valid = True
-                    fingerprint_reason = "valid"
-                else:
-                    fingerprint_reason = "prefix_fingerprint_mismatch"
+                fingerprint_reason = (
+                    "valid" if cached.get("prefix_fingerprint") == current_fingerprint
+                    else "prefix_fingerprint_mismatch"
+                )
+            fingerprint_valid = fingerprint_reason == "valid"
             report_phase("validate_event_cache_fingerprint", "completed", phase_started,
                          fingerprint_valid=fingerprint_valid,
                          rejection_reason=fingerprint_reason,
                          cached_last_draw=cached_last,
                          latest_history_draw=latest_history_no)
-            if fingerprint_valid:
-                # Decode failures are cache corruption, but failures during suffix
-                # restoration are algorithm errors and must not be hidden by a
-                # silent full-history rebuild.
+            if fingerprint_reason in {"valid", "prefix_fingerprint_mismatch"}:
                 try:
-                    events = [_event_from_dict(item) for item in cached_items]
-                except (ValueError, TypeError, KeyError) as exc:
-                    cache_rejection_reason = f"cache_decode_error:{type(exc).__name__}"
-                    events = None
-                else:
-                    used_event_cache = True
                     phase_started = time.perf_counter()
                     report_phase("restore_event_cache_suffix", "running", phase_started,
-                                 cached_events=len(events), suffix_start=cached_last + 1)
-                    raw_new = events_from_history(history, start_no=cached_last + 1)
-                    if raw_new:
-                        def report_restore(done, total, draw_no):
-                            report_phase(
-                                "restore_event_cache_suffix", "running", phase_started,
-                                cached_events=len(events), suffix_events=total,
-                                processed_suffix_events=done, last_processed_draw=draw_no,
+                                 cached_events=len(cached_items),
+                                 suffix_start=cached_last + 1,
+                                 reconciliation=not fingerprint_valid)
+                    def report_restore(done, total, draw_no):
+                        report_phase(
+                            "restore_event_cache_suffix", "running", phase_started,
+                            suffix_events=total, processed_suffix_events=done,
+                            last_processed_draw=draw_no,
+                        )
+                    if fingerprint_valid:
+                        # A verified prefix needs no row-by-row reconciliation.
+                        # Convert only newly appended draws; scanning the entire
+                        # history here would defeat the incremental cache.
+                        events = sorted(
+                            (_event_from_dict(item) for item in cached_items),
+                            key=lambda event: event.draw_no,
+                        )
+                        reused_prefix_events = len(events)
+                        raw_suffix = events_from_history(
+                            history, start_no=cached_last + 1
+                        )
+                        if raw_suffix:
+                            events.extend(restore_missing_events(
+                                raw_suffix, prior_events=events,
+                                progress=report_restore,
+                            ))
+                    else:
+                        # A mismatched fingerprint may reflect corrected historical
+                        # observations, so compare raw events before trusting a prefix.
+                        events, reconciled_first_changed, reused_prefix_events = (
+                            _reconcile_event_cache(
+                                cached_items, history, cached_last, latest_history_no,
+                                progress=report_restore,
                             )
-                        events.extend(restore_missing_events(
-                            raw_new, prior_events=events, progress=report_restore
-                        ))
+                        )
+                    used_event_cache = True
+                    cache_rejection_reason = (
+                        "valid" if fingerprint_valid else "prefix_fingerprint_mismatch_reconciled"
+                    )
                     report_phase("restore_event_cache_suffix", "completed", phase_started,
-                                 cached_events=len(events), suffix_events=len(raw_new))
+                                 cached_events=len(cached_items),
+                                 suffix_events=max(0, len(events) - reused_prefix_events),
+                                 first_changed_draw=reconciled_first_changed,
+                                 reused_prefix_events=reused_prefix_events,
+                                 cache_reconciled=not fingerprint_valid)
+                except (ValueError, TypeError, KeyError) as exc:
+                    cache_rejection_reason = f"cache_reconcile_error:{type(exc).__name__}"
+                    events = None
             else:
                 cache_rejection_reason = str(fingerprint_reason)
     if events is None:
@@ -563,6 +642,58 @@ def calibration_before(history: Mapping, target_draw: int, *,
         events = restore_missing_events(raw_events, progress=report_full_restore)
         report_phase("rebuild_event_cache_full", "completed", phase_started,
                      event_count=len(events), cache_reused=False)
+    # If the whole-prefix fingerprint changed, the event-level reconciliation
+    # tells us whether the old calibration checkpoint is still causally usable.
+    # Reuse it unchanged when no raw event changed. If a change occurred, retain
+    # only the pre-change calibration window, and only when every retained
+    # installation/row stream still has its complete 50-record context.
+    if not saved_candidates and stale_saved_candidates and used_event_cache:
+        if reconciled_first_changed is None:
+            saved_candidates.extend(stale_saved_candidates)
+        else:
+            for candidate_last, candidate_calibration, candidate_fingerprint in sorted(
+                stale_saved_candidates, key=lambda item: item[0], reverse=True
+            ):
+                if candidate_last < reconciled_first_changed:
+                    continue
+                prior_calibration = [
+                    record for record in candidate_calibration
+                    if int(record.get("draw_no", 0)) < reconciled_first_changed
+                ]
+                streams: dict[tuple[str, str], int] = {}
+                for record in prior_calibration:
+                    key = (str(record.get("installation")), str(record.get("row")))
+                    streams[key] = streams.get(key, 0) + 1
+                raw_streams: set[tuple[str, str]] = set()
+                for event in events:
+                    if event.draw_no >= reconciled_first_changed:
+                        continue
+                    restored_rows = set(event.restored_rows)
+                    for row in ROWS:
+                        if event.rows.get(row) is not None and row not in restored_rows:
+                            raw_streams.add((str(event.installation), str(row)))
+                # A calibration stream is capped at 50 records. Reusing a
+                # truncated stream is safe only when all raw streams already
+                # have their complete pre-change 50-record window.
+                if (raw_streams and all(streams.get(key, 0) == 50
+                                        for key in raw_streams)):
+                    saved_candidates.append((
+                        reconciled_first_changed - 1, prior_calibration,
+                        candidate_fingerprint,
+                    ))
+                    break
+
+    if not saved_candidates and stale_saved_candidates and used_event_cache:
+        report_phase("reconcile_calibration_cache", "completed", time.perf_counter(),
+                     reused=False, first_changed_draw=reconciled_first_changed,
+                     reason="insufficient_pre_change_calibration_window")
+    elif saved_candidates and stale_saved_candidates:
+        report_phase("reconcile_calibration_cache", "completed", time.perf_counter(),
+                     reused=True, first_changed_draw=reconciled_first_changed,
+                     calibration_records=len(saved_candidates[-1][1]))
+
+    if saved_candidates:
+        last_no, calibration, _ = max(saved_candidates, key=lambda item: item[0])
     report_phase("load_event_cache", "completed", event_cache_phase_started,
                  cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
