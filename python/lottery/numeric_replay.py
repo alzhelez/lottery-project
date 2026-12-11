@@ -52,7 +52,7 @@ def _build_calibration_contexts(
 
 
 def _append_calibration_context_event(
-    contexts: dict[str, dict[str, deque]],
+    contexts: dict[str, dict[str, _RestorationContext]],
     transition_counts: dict[str, dict[str, int]],
     event: DrawEvent,
 ) -> None:
