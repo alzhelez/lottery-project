@@ -722,10 +722,6 @@ def calibration_before(history: Mapping, target_draw: int, *,
     # Calibration retains only the latest 50 raw observations per row and
     # installation. Recomputing model predictions for older pending events
     # cannot affect the returned calibration once that stream is full.
-    existing_counts: dict[tuple[str, str], int] = {}
-    for record in calibration:
-        key = (str(record.get("installation")), str(record.get("row")))
-        existing_counts[key] = existing_counts.get(key, 0) + 1
     pending_by_stream: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for event in pending_events:
         restored_rows = set(event.restored_rows)
@@ -736,11 +732,10 @@ def calibration_before(history: Mapping, target_draw: int, *,
             key = (event.installation, row)
             pending_by_stream.setdefault(key, []).append((event.draw_no, row))
     selected_rows_by_draw: dict[int, set[str]] = {}
-    for key, candidates in pending_by_stream.items():
-        remaining = max(0, 50 - existing_counts.get(key, 0))
-        if not remaining:
-            continue
-        for draw_no, row in candidates[-remaining:]:
+    for _key, candidates in pending_by_stream.items():
+        # Newer observations supersede older cached records. Only the latest
+        # 50 pending observations per stream can survive the rolling cap.
+        for draw_no, row in candidates[-50:]:
             selected_rows_by_draw.setdefault(draw_no, set()).add(row)
 
     active_installations = {event.installation for event in pending_events}
