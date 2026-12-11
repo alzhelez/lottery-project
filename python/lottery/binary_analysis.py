@@ -649,7 +649,9 @@ def _limit_zeros(predictions: dict[str, ModelPrediction], max_zeros: int = MAX_F
 def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
             calibration: Sequence[Mapping[str, object]] = (),
             row_names: Iterable[str] = ROWS,
-            row_histories: Mapping[str, Sequence[DrawEvent]] | None = None) -> EngineResult:
+            row_histories: Mapping[str, Sequence[DrawEvent]] | None = None,
+            peer_activity_cache: dict[int, tuple[int, tuple[int, ...]]] | None = None,
+            raw_only: bool = False) -> EngineResult:
     """Predict all rows for one target; target outcomes must not be present in history."""
     prior = [event for event in history if event.draw_no < target_draw]
     rows_to_predict = tuple(row_names)
@@ -664,7 +666,9 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
     # H12 compares the same pairs of installation events for multiple rows.
     # Cache peer-to-peer distances per event pair once per target prediction.
     h12_peer_distance_cache: dict[tuple[int, int], dict[str, float]] = {}
-    h5_peer_activity_cache: dict[int, tuple[int, tuple[int, ...]]] = {}
+    h5_peer_activity_cache = (
+        peer_activity_cache if peer_activity_cache is not None else {}
+    )
     for row in rows_to_predict:
         row_prior = row_histories.get(row, prior) if row_histories is not None else prior
         h10 = hypothesis_10(row_prior, row, installation)
@@ -678,12 +682,19 @@ def predict(history: Sequence[DrawEvent], target_draw: int, installation: str,
             peer_activity_cache=h5_peer_activity_cache,
         )
         models = {"10": h10, "12": h12, "7": h7, "5": h5}
+        if raw_only:
+            # Historical calibration consumes only causal raw probabilities;
+            # H14, final copies, and cross-row zero limiting are not inputs.
+            raw[row] = models
+            continue
         # H14 uses only the latest 50 causal calibration records per row/setup.
         h14 = hypothesis_14(models, calibration_by_row[row][-50:], row, installation)
         raw[row] = {**models, "14": h14}
         final[row] = {key: ModelPrediction(value.bits, list(value.bit_probabilities),
                                            value.zero_probability, dict(value.diagnostics))
                       for key, value in raw[row].items()}
+    if raw_only:
+        return EngineResult(target_draw, installation, raw, {}, {})
     limiter = {}
     for key in ("10", "12", "7", "5", "14"):
         limiter[key] = _limit_zeros({row: final[row][key] for row in final})
