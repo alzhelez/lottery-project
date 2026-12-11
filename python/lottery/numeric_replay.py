@@ -722,13 +722,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     # Calibration retains only the latest 50 raw observations per row and
     # installation. Recomputing model predictions for older pending events
     # cannot affect the returned calibration once that stream is full.
-    # H14 only consumes calibration records matching the target draw's
-    # installation. Replaying other installations cannot affect this forecast.
-    target_installation = installation_for(target_draw)
     pending_by_stream: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for event in pending_events:
-        if event.installation != target_installation:
-            continue
         restored_rows = set(event.restored_rows)
         for row in ROWS:
             if (row in restored_rows
@@ -743,11 +738,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
         for draw_no, row in candidates[-50:]:
             selected_rows_by_draw.setdefault(draw_no, set()).add(row)
 
-    active_installations = (
-        {target_installation}
-        if any(event.installation == target_installation for event in pending_events)
-        else set()
-    )
+    active_installations = {event.installation for event in pending_events}
     row_contexts_by_installation = _build_calibration_contexts(
         prior_by_installation, active_installations
     )
@@ -793,8 +784,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
         rows_to_calibrate = selected_rows_by_draw.get(event.draw_no, set())
         if rows_to_calibrate:
             row_histories = row_contexts_by_installation.get(
-                target_installation,
-                {row: _RestorationContext((), row, target_installation) for row in ROWS},
+                event.installation,
+                {row: _RestorationContext((), row, event.installation) for row in ROWS},
             )
             selected_rows = tuple(row for row in ROWS if row in rows_to_calibrate)
             result = predict(
@@ -821,10 +812,9 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 key = (str(record.get("installation")), str(record.get("row")))
                 streams.setdefault(key, []).append(record)
             calibration = [record for stream in streams.values() for record in stream[-50:]]
-        if event.installation == target_installation:
-            _append_calibration_context_event(
-                row_contexts_by_installation, transition_counts, event
-            )
+        _append_calibration_context_event(
+            row_contexts_by_installation, transition_counts, event
+        )
         if checkpoint and (
             event_index % CALIBRATION_CHECKPOINT_EVERY == 0
             or event_index == len(pending_events)
