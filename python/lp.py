@@ -1995,11 +1995,13 @@ def cmd_numeric_diagnostics(args) -> None:
         model = json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit("Числовая метамодель ещё не обучена.")
+    timing = _read_json(results_dir(args.game) / "numeric_predict_timing.json")
     emit({"type": "result", "numeric_diagnostics": {
         "trained_through": model.get("last_no"), "trained_from": model.get("first_no"),
         "draws": model.get("draws"), "replay_draws": model.get("replay_draws"),
         "installations": model.get("installations", []), "diagnostics": model.get("diagnostics", {}),
         "trained_at": model.get("trained_at"),
+        "last_prediction_performance": timing,
     }})
 
 
