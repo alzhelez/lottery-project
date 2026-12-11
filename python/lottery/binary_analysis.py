@@ -150,38 +150,79 @@ def _row_history_window(history: Sequence[DrawEvent], row: str,
     return stream[start:]
 
 
-class _RestorationContext(list):
+class _RestorationContext:
     """Bounded row history with incrementally maintained derived transitions."""
     def __init__(self, events: Sequence[DrawEvent], row: str, installation: str):
-        super().__init__()
+        from collections import deque
         self.row = row
         self.installation = installation
-        self.valid_events: list[tuple[DrawEvent, str]] = []
-        self.transitions: list[tuple[DrawEvent, str, DrawEvent, str]] = []
+        self._items: list[DrawEvent] = []
+        self._start = 0
+        self._valid_events = deque()
+        self._transitions = deque()
+        self._valid_cache = None
+        self._transition_cache = None
         for event in events:
             self.append(event)
 
+    def __len__(self):
+        return len(self._items) - self._start
+
+    def __iter__(self):
+        return iter(self._items[self._start:])
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self._items[self._start:][index]
+        size = len(self)
+        if index < 0:
+            index += size
+        if index < 0 or index >= size:
+            raise IndexError("restoration context index out of range")
+        return self._items[self._start + index]
+
+    @property
+    def valid_events(self):
+        if self._valid_cache is None:
+            self._valid_cache = list(self._valid_events)
+        return self._valid_cache
+
+    @property
+    def transitions(self):
+        if self._transition_cache is None:
+            self._transition_cache = list(self._transitions)
+        return self._transition_cache
+
     def append(self, event: DrawEvent) -> None:
         value = validate_value(event.rows.get(self.row))
-        if self:
+        if len(self):
             previous = self[-1]
             previous_value = validate_value(previous.rows.get(self.row))
             if previous_value is not None and value is not None:
-                self.transitions.append((previous, previous_value, event, value))
+                self._transitions.append((previous, previous_value, event, value))
         if value is not None:
-            self.valid_events.append((event, value))
-        super().append(event)
+            self._valid_events.append((event, value))
+        self._items.append(event)
+        self._valid_cache = None
+        self._transition_cache = None
 
     def popleft(self) -> DrawEvent:
-        if not self:
+        if not len(self):
             raise IndexError("pop from empty restoration context")
         event = self[0]
-        if self.valid_events and self.valid_events[0][0] is event:
-            self.valid_events.pop(0)
-        if self.transitions and self.transitions[0][0] is event:
-            self.transitions.pop(0)
-        del self[0]
+        if self._valid_events and self._valid_events[0][0] is event:
+            self._valid_events.popleft()
+        if self._transitions and self._transitions[0][0] is event:
+            self._transitions.popleft()
+        self._start += 1
+        self._valid_cache = None
+        self._transition_cache = None
+        if self._start >= 2048:
+            del self._items[:self._start]
+            self._start = 0
         return event
+
+
 
 
 def restore_missing_events(events: Sequence[DrawEvent], *,
