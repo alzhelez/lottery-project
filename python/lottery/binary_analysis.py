@@ -7,7 +7,7 @@ order and contain only information available at that point in time.
 """
 from __future__ import annotations
 
-from collections import Counter, deque
+from collections import Counter
 from dataclasses import dataclass, field
 from math import exp, prod
 from typing import Iterable, Mapping, Sequence
@@ -150,6 +150,40 @@ def _row_history_window(history: Sequence[DrawEvent], row: str,
     return stream[start:]
 
 
+class _RestorationContext(list):
+    """Bounded row history with incrementally maintained derived transitions."""
+    def __init__(self, events: Sequence[DrawEvent], row: str, installation: str):
+        super().__init__()
+        self.row = row
+        self.installation = installation
+        self.valid_events: list[tuple[DrawEvent, str]] = []
+        self.transitions: list[tuple[DrawEvent, str, DrawEvent, str]] = []
+        for event in events:
+            self.append(event)
+
+    def append(self, event: DrawEvent) -> None:
+        value = validate_value(event.rows.get(self.row))
+        if self:
+            previous = self[-1]
+            previous_value = validate_value(previous.rows.get(self.row))
+            if previous_value is not None and value is not None:
+                self.transitions.append((previous, previous_value, event, value))
+        if value is not None:
+            self.valid_events.append((event, value))
+        super().append(event)
+
+    def popleft(self) -> DrawEvent:
+        if not self:
+            raise IndexError("pop from empty restoration context")
+        event = self[0]
+        if self.valid_events and self.valid_events[0][0] is event:
+            self.valid_events.pop(0)
+        if self.transitions and self.transitions[0][0] is event:
+            self.transitions.pop(0)
+        del self[0]
+        return event
+
+
 def restore_missing_events(events: Sequence[DrawEvent], *,
                            prior_events: Sequence[DrawEvent] = (),
                            progress=None) -> list[DrawEvent]:
@@ -169,7 +203,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             if validate_value(prior.rows.get(row)) is not None:
                 counts[row] += 1
 
-    contexts: dict[str, dict[str, deque[DrawEvent]]] = {}
+    contexts: dict[str, dict[str, _RestorationContext]] = {}
     transition_counts: dict[str, dict[str, int]] = {}
     for installation, stream in prior_by_installation.items():
         contexts[installation] = {
@@ -215,7 +249,9 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
         rows = dict(event.rows)
         restored = list(event.restored_rows)
         row_contexts = contexts.setdefault(
-            event.installation, {row: deque() for row in ROWS}
+            event.installation, {
+                row: _RestorationContext((), row, event.installation) for row in ROWS
+            }
         )
         row_counts = valid_counts.setdefault(
             event.installation, {row: 0 for row in ROWS}
