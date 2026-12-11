@@ -466,6 +466,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     if last_no >= latest_prior_no:
         return calibration
 
+    event_cache_phase_started = time.perf_counter()
+    report_phase("load_event_cache", "running", event_cache_phase_started)
     # Reuse the restored event cache and restore only the suffix when possible.
     # Record the expensive sub-operations separately: a timeout must identify
     # whether cache parsing, fingerprint validation, suffix restoration, or a
@@ -532,6 +534,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
         events = restore_missing_events(raw_events, progress=report_full_restore)
         report_phase("rebuild_event_cache_full", "completed", phase_started,
                      event_count=len(events), cache_reused=False)
+    report_phase("load_event_cache", "completed", event_cache_phase_started,
+                 cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
     report_phase("load_event_cache", "completed", phase_started,
                  event_count=len(events), cache_reused=used_event_cache)
