@@ -2005,46 +2005,130 @@ def cmd_numeric_diagnostics(args) -> None:
 
 
 def cmd_numeric_predict(args) -> None:
-    """Применить обученную числовую метамодель к пяти текущим числовым прогнозам."""
+    """Apply the trained numeric meta-model and persist stage-by-stage timings."""
     from lottery.history import load as load_history, dec
     from lottery.binary_analysis import installation_for, predict as predict_masks, _row_history_window
     from lottery.numeric_meta import predict_next
     from lottery.numeric_replay import calibration_before, prediction_events_before
     from lottery.games import results_dir
 
-    history = load_history(args.game)
+    target_draw = int(args.draw_no)
+    timing_path = results_dir(args.game) / "numeric_predict_timing.json"
+    started_at = datetime.now().isoformat(timespec="seconds")
+    total_started = time.perf_counter()
+    timing = {
+        "version": 1, "game": args.game, "target_draw": target_draw,
+        "started_at": started_at, "status": "running", "stages": {},
+    }
+
+    def persist():
+        timing["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        save_json(timing_path, timing)
+
+    def stage(name, operation):
+        stage_started = time.perf_counter()
+        timing["stages"][name] = {
+            "status": "running", "elapsed_seconds": 0.0,
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        persist()
+        try:
+            value = operation()
+        except BaseException as exc:
+            item = timing["stages"][name]
+            item.update({
+                "status": "failed",
+                "elapsed_seconds": round(time.perf_counter() - stage_started, 3),
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            timing.update({"status": "failed", "failed_stage": name})
+            timing["total_elapsed_seconds"] = round(time.perf_counter() - total_started, 3)
+            persist()
+            raise
+        timing["stages"][name].update({
+            "status": "completed",
+            "elapsed_seconds": round(time.perf_counter() - stage_started, 3),
+            "completed_at": datetime.now().isoformat(timespec="seconds"),
+        })
+        persist()
+        return value
+
+    checkpoint = results_dir(args.game) / "numeric_meta_replay_checkpoint.json"
+    timing["cache_files"] = {
+        "prediction_events": str(checkpoint.with_name(checkpoint.stem + "_prediction_events.json")),
+        "training_events": str(checkpoint.with_name(checkpoint.stem + "_events.json")),
+        "calibration": str(checkpoint.with_name(checkpoint.stem + "_calibration.json")),
+    }
+    for key, raw_path in list(timing["cache_files"].items()):
+        path = Path(raw_path)
+        timing["cache_files"][key] = {
+            "path": raw_path, "exists": path.exists(),
+            "size_bytes": path.stat().st_size if path.exists() else 0,
+        }
+    persist()
+
+    history = stage("load_history", lambda: load_history(args.game))
     if not history:
         raise SystemExit("История прогнозов ещё не построена.")
     try:
-        model = json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8"))
+        model = stage(
+            "load_numeric_model",
+            lambda: json.loads((results_dir(args.game) / "numeric_meta.json").read_text(encoding="utf-8")),
+        )
     except (OSError, ValueError):
         raise SystemExit("Числовой ИИ ещё не обучен. Нажмите «Обучить числовой ИИ».")
     try:
         incoming = json.loads(args.predictions_json)
     except (TypeError, ValueError):
         raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
-    target_draw = int(args.draw_no)
-    checkpoint = results_dir(args.game) / "numeric_meta_replay_checkpoint.json"
-    events = prediction_events_before(history, target_draw, checkpoint_path=checkpoint)
+
+    events = stage(
+        "prediction_events_before",
+        lambda: prediction_events_before(history, target_draw, checkpoint_path=checkpoint),
+    )
+    timing["counts"] = {"prediction_events": len(events)}
+    persist()
     installation = installation_for(target_draw)
-    # The binary engine needs only its bounded transition context. Replaying
-    # restore_missing_events over the complete archive here duplicated expensive
-    # historical work on every numeric prediction.
     prior_events = [
         event for event in events
         if event.installation == installation and event.draw_no < target_draw
     ]
+    timing["counts"]["active_installation_events"] = len(prior_events)
     row_histories = {
         row: _row_history_window(prior_events, row, installation)
         for row in ("ФП", "ЛМА", "КМ", "ПиХ", "РБ", "ЗС", "НВ",
                     "ФП2", "КМ2", "РБ2", "НВ2")
     }
-    calibration = calibration_before(
-        history, target_draw,
-        checkpoint_path=checkpoint,
+    timing["counts"]["row_history_events"] = {
+        row: len(items) for row, items in row_histories.items()
+    }
+
+    def report_calibration(done, total, last_draw_no):
+        item = timing["stages"].setdefault("calibration_before", {})
+        item.update({
+            "status": "running", "processed_events": done,
+            "total_events": total, "last_processed_draw": last_draw_no,
+            "elapsed_seconds": round(time.perf_counter() -
+                                     calibration_started, 3),
+        })
+        persist()
+
+    calibration_started = time.perf_counter()
+    calibration = stage(
+        "calibration_before",
+        lambda: calibration_before(
+            history, target_draw, checkpoint_path=checkpoint,
+            progress=report_calibration,
+        ),
     )
-    mask_result = predict_masks([], target_draw, installation, calibration,
-                                 row_histories=row_histories)
+    timing["counts"]["calibration_records"] = len(calibration)
+    persist()
+
+    mask_result = stage(
+        "predict_masks",
+        lambda: predict_masks([], target_draw, installation, calibration,
+                               row_histories=row_histories),
+    )
     rows = incoming.get("rows") or {}
     hypothesis_predictions = {key: [set(), set()] for key in ("5", "7", "10", "12", "14")}
     source_map = {
@@ -2068,24 +2152,42 @@ def cmd_numeric_predict(args) -> None:
                         hypothesis_predictions[key][block_index].add(ordered[bit])
     hypothesis_predictions = {key: [sorted(b) for b in blocks]
                                for key, blocks in hypothesis_predictions.items()}
-    installation_actuals = []
-    draw_nos = history.get("draws", {}).get("nos") or []
-    actuals = history.get("draws", {}).get("actual") or []
-    for no, value in zip(draw_nos, actuals):
-        if installation_for(int(no)) == installation and int(no) < target_draw:
-            try:
-                installation_actuals.append(dec(value))
-            except (TypeError, ValueError):
-                continue
+
+    def collect_actuals():
+        installation_actuals = []
+        draw_nos = history.get("draws", {}).get("nos") or []
+        actuals = history.get("draws", {}).get("actual") or []
+        for no, value in zip(draw_nos, actuals):
+            if installation_for(int(no)) == installation and int(no) < target_draw:
+                try:
+                    installation_actuals.append(dec(value))
+                except (TypeError, ValueError):
+                    continue
+        return installation_actuals
+
+    installation_actuals = stage("collect_installation_actuals", collect_actuals)
+    timing["counts"]["installation_actuals"] = len(installation_actuals)
     domains = [[int(spec["lo"]), int(spec["hi"])] for spec in history.get("blocks", [])]
     if len(domains) != 2:
         raise SystemExit("Для числовой метамодели требуется игра с двумя блоками.")
     domains = [list(range(lo, hi + 1)) for lo, hi in domains]
-    result = predict_next(model, hypothesis_predictions, installation_actuals,
-                          domains, installation)
+    result = stage(
+        "predict_next",
+        lambda: predict_next(model, hypothesis_predictions, installation_actuals,
+                             domains, installation),
+    )
     result["draw_no"] = target_draw
     result["hypothesis_predictions"] = hypothesis_predictions
-    emit({"type": "result", "numeric_prediction": result})
+    timing.update({
+        "status": "completed",
+        "total_elapsed_seconds": round(time.perf_counter() - total_started, 3),
+        "completed_at": datetime.now().isoformat(timespec="seconds"),
+    })
+    persist()
+    emit({"type": "result", "numeric_prediction": result,
+          "numeric_prediction_performance": timing})
+
+
 
 
 def cmd_binary_train(args) -> None:
