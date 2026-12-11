@@ -657,7 +657,13 @@ def test_calibration_before_predicts_only_records_retained_in_each_stream(monkey
     from lottery.binary_analysis import ROWS
     from lottery.numeric_replay import calibration_before
 
-    draw_nos = list(range(1000, 1060))
+    draw_nos = list(range(14689, 14989))
+    target_draw = 14989
+    target_installation = replay_module.installation_for(target_draw)
+    expected_draws = [
+        no for no in draw_nos
+        if replay_module.installation_for(no) == target_installation
+    ][-50:]
     source_names = [
         "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
         "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
@@ -690,9 +696,13 @@ def test_calibration_before_predicts_only_records_retained_in_each_stream(monkey
         })
 
     monkeypatch.setattr(replay_module, "predict", fast_predict)
-    calibration = calibration_before(history, 1060)
+    calibration = calibration_before(history, target_draw)
 
-    assert predicted_draws == draw_nos[-50:]
+    assert predicted_draws == expected_draws
+    assert all(
+        replay_module.installation_for(no) == target_installation
+        for no in predicted_draws
+    )
     assert len(calibration) == len(ROWS) * 50
     for row in ROWS:
         row_records = [record for record in calibration if record["row"] == row]
