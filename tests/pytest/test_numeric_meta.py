@@ -707,4 +707,4 @@ def test_calibration_before_predicts_only_records_retained_in_each_stream(monkey
     for row in ROWS:
         row_records = [record for record in calibration if record["row"] == row]
         assert len(row_records) == 50
-        assert [record["draw_no"] for record in row_records] == draw_nos[-50:]
+        assert [record["draw_no"] for record in row_records] == expected_draws
