@@ -648,3 +648,97 @@ def test_h12_peer_distance_cache_reuses_pairs_without_changing_predictions():
         assert actual == expected
     # Every row shares the same current/candidate event pairs.
     assert len(cache) == len(events) - 1
+
+
+
+def test_calibration_before_predicts_only_records_retained_in_each_stream(monkeypatch):
+    from types import SimpleNamespace
+    import lottery.numeric_replay as replay_module
+    from lottery.binary_analysis import ROWS
+    from lottery.numeric_replay import calibration_before
+
+    draw_nos = list(range(14689, 14989))
+    target_draw = 14989
+    draws_by_installation = {}
+    for no in draw_nos:
+        draws_by_installation.setdefault(
+            replay_module.installation_for(no), []
+        ).append(no)
+    expected_by_installation = {
+        installation: values[-50:]
+        for installation, values in draws_by_installation.items()
+    }
+    expected_draws = sorted(
+        no for values in expected_by_installation.values() for no in values
+    )
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    encoded = "1,2,3,4|21,22,23,24"
+    history = {
+        "version": 1,
+        "draws": {
+            "nos": draw_nos,
+            "actual": [encoded] * len(draw_nos),
+        },
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos, "numbers": [encoded] * len(draw_nos)}
+            for source in source_names
+        },
+    }
+
+    predicted_draws = []
+
+    def fast_predict(_history, draw_no, _installation, _calibration,
+                     row_names=ROWS, row_histories=None):
+        predicted_draws.append(draw_no)
+        return SimpleNamespace(raw_predictions={
+            row: {
+                key: SimpleNamespace(bit_probabilities=[0.25] * 8)
+                for key in ("10", "12", "7", "5")
+            }
+            for row in row_names
+        })
+
+    monkeypatch.setattr(replay_module, "predict", fast_predict)
+    calibration = calibration_before(history, target_draw)
+
+    assert predicted_draws == expected_draws
+    assert len(calibration) == len(ROWS) * 50 * len(expected_by_installation)
+    for installation, expected in expected_by_installation.items():
+        for row in ROWS:
+            row_records = [
+                record for record in calibration
+                if record["row"] == row and record["installation"] == installation
+            ]
+            assert len(row_records) == 50
+            assert [record["draw_no"] for record in row_records] == expected
+
+
+
+def test_h5_peer_activity_cache_preserves_predictions():
+    from lottery.binary_analysis import DrawEvent, ROWS, hypothesis_5
+
+    events = [
+        DrawEvent(
+            15000 + index, "U1",
+            {
+                row: f"{(index * 29 + row_index * 17) % 256:08b}"
+                for row_index, row in enumerate(ROWS)
+            },
+        )
+        for index in range(80)
+    ]
+    cache = {}
+    for row in ROWS:
+        expected = hypothesis_5(events, row, "U1")
+        actual = hypothesis_5(
+            events, row, "U1", peer_activity_cache=cache
+        )
+        assert actual.bits == expected.bits
+        assert actual.bit_probabilities == expected.bit_probabilities
+        assert actual.diagnostics == expected.diagnostics
+
+    assert len(cache) == len(events)

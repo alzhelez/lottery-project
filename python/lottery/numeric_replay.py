@@ -718,6 +718,26 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     pending_events = [event for event in events
                       if last_no < event.draw_no < target_draw]
+
+    # Calibration retains only the latest 50 raw observations per row and
+    # installation. Recomputing model predictions for older pending events
+    # cannot affect the returned calibration once that stream is full.
+    pending_by_stream: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for event in pending_events:
+        restored_rows = set(event.restored_rows)
+        for row in ROWS:
+            if (row in restored_rows
+                    or validate_value(event.rows.get(row)) is None):
+                continue
+            key = (event.installation, row)
+            pending_by_stream.setdefault(key, []).append((event.draw_no, row))
+    selected_rows_by_draw: dict[int, set[str]] = {}
+    for _key, candidates in pending_by_stream.items():
+        # Newer observations supersede older cached records. Only the latest
+        # 50 pending observations per stream can survive the rolling cap.
+        for draw_no, row in candidates[-50:]:
+            selected_rows_by_draw.setdefault(draw_no, set()).add(row)
+
     active_installations = {event.installation for event in pending_events}
     row_contexts_by_installation = _build_calibration_contexts(
         prior_by_installation, active_installations
@@ -761,32 +781,37 @@ def calibration_before(history: Mapping, target_draw: int, *,
             continue
         if progress and (event_index == 1 or event_index % 25 == 0):
             progress(event_index - 1, len(pending_events), event.draw_no)
-        row_histories = row_contexts_by_installation.get(
-            event.installation,
-            {row: _RestorationContext((), row, event.installation) for row in ROWS},
-        )
-        result = predict([], event.draw_no, event.installation, calibration,
-                         row_histories=row_histories)
-        # Match replay_numeric_draws: restored masks are not ground-truth
-        # calibration labels and must not enter the calibration stream.
-        for row in ROWS:
-            observed = event.rows.get(row)
-            raw = result.raw_predictions.get(row, {})
-            if (observed is None or row in event.restored_rows
-                    or any(key not in raw for key in ("10", "12", "7", "5"))):
-                continue
-            calibration.append({
-                "draw_no": event.draw_no, "row": row, "installation": event.installation,
-                "actual": observed,
-                "probabilities": {
-                    key: list(raw[key].bit_probabilities) for key in ("10", "12", "7", "5")
-                },
-            })
-        streams: dict[tuple[str, str], list[dict]] = {}
-        for record in calibration:
-            key = (str(record.get("installation")), str(record.get("row")))
-            streams.setdefault(key, []).append(record)
-        calibration = [record for stream in streams.values() for record in stream[-50:]]
+        rows_to_calibrate = selected_rows_by_draw.get(event.draw_no, set())
+        if rows_to_calibrate:
+            row_histories = row_contexts_by_installation.get(
+                event.installation,
+                {row: _RestorationContext((), row, event.installation) for row in ROWS},
+            )
+            selected_rows = tuple(row for row in ROWS if row in rows_to_calibrate)
+            result = predict(
+                [], event.draw_no, event.installation, calibration,
+                row_names=selected_rows, row_histories=row_histories,
+            )
+            # Match replay_numeric_draws: restored masks are not ground-truth
+            # calibration labels and must not enter the calibration stream.
+            for row in selected_rows:
+                observed = event.rows.get(row)
+                raw = result.raw_predictions.get(row, {})
+                if (observed is None
+                        or any(key not in raw for key in ("10", "12", "7", "5"))):
+                    continue
+                calibration.append({
+                    "draw_no": event.draw_no, "row": row, "installation": event.installation,
+                    "actual": observed,
+                    "probabilities": {
+                        key: list(raw[key].bit_probabilities) for key in ("10", "12", "7", "5")
+                    },
+                })
+            streams: dict[tuple[str, str], list[dict]] = {}
+            for record in calibration:
+                key = (str(record.get("installation")), str(record.get("row")))
+                streams.setdefault(key, []).append(record)
+            calibration = [record for stream in streams.values() for record in stream[-50:]]
         _append_calibration_context_event(
             row_contexts_by_installation, transition_counts, event
         )
