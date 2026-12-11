@@ -151,7 +151,8 @@ def _row_history_window(history: Sequence[DrawEvent], row: str,
 
 
 def restore_missing_events(events: Sequence[DrawEvent], *,
-                           prior_events: Sequence[DrawEvent] = ()) -> list[DrawEvent]:
+                           prior_events: Sequence[DrawEvent] = (),
+                           progress=None) -> list[DrawEvent]:
     """Restore missing masks, optionally seeding state from an earlier event prefix.
 
     Supplying ``prior_events`` allows incremental replay to restore only appended
@@ -167,7 +168,11 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             if validate_value(prior.rows.get(row)) is not None:
                 counts[row] = counts.get(row, 0) + 1
     restored_history: list[DrawEvent] = []
-    for event in sorted(events, key=lambda item: item.draw_no):
+    ordered_events = sorted(events, key=lambda item: item.draw_no)
+    for event_index, event in enumerate(ordered_events, start=1):
+        if progress and (event_index == 1 or event_index % 10 == 0
+                         or event_index == len(ordered_events)):
+            progress(event_index, len(ordered_events), event.draw_no)
         rows = dict(event.rows)
         restored = list(event.restored_rows)
         prior_stream = by_installation.setdefault(event.installation, [])
