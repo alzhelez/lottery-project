@@ -448,6 +448,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
             continue
+        if progress and (event_index == 1 or event_index % 25 == 0):
+            progress(event_index - 1, len(pending_events), event.draw_no)
         row_histories = {
             row: _row_history_window(
                 prior_by_installation.get(event.installation, []), row, event.installation
