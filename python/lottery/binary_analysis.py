@@ -228,7 +228,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             for row in ROWS:
                 if rows.get(row) is not None or row_counts[row] < 5:
                     continue
-                prior = list(row_contexts[row])
+                prior = _RestorationContext(row_contexts[row], row, event.installation)
                 candidates = [
                     hypothesis_10(prior, row, event.installation),
                     hypothesis_12(prior, row, event.installation),
@@ -261,9 +261,34 @@ def _valid_row_transition(left: DrawEvent, right: DrawEvent, row: str) -> bool:
             and validate_value(right.rows.get(row)) is not None)
 
 
+class _RestorationContext(list):
+    """One row's bounded event window with derived data shared by all hypotheses."""
+    def __init__(self, events: Sequence[DrawEvent], row: str, installation: str):
+        super().__init__(events)
+        self.row = row
+        self.installation = installation
+        self.valid_events = []
+        self.transitions = []
+        stream = [event for event in self if event.installation == installation]
+        previous = None
+        for event in stream:
+            value = validate_value(event.rows.get(row))
+            if value is not None:
+                self.valid_events.append((event, value))
+            if previous is not None:
+                before_event, before_value = previous
+                if value is not None:
+                    self.transitions.append((before_event, before_value, event, value))
+            previous = (event, value) if value is not None else None
+
+
 def _events(history: Sequence[DrawEvent], row: str, installation: str,
             window: int | None = None) -> list[tuple[DrawEvent, str]]:
     """Available non-missing values for one row; useful for modes, not transitions."""
+    if (isinstance(history, _RestorationContext)
+            and history.row == row and history.installation == installation):
+        out = history.valid_events
+        return out[-window:] if window else out
     out = []
     for event in history:
         if event.installation != installation:
@@ -277,6 +302,9 @@ def _events(history: Sequence[DrawEvent], row: str, installation: str,
 def _adjacent_transitions(history: Sequence[DrawEvent], row: str,
                           installation: str) -> list[tuple[DrawEvent, str, DrawEvent, str]]:
     """Transitions only across neighboring installation events with both row values present."""
+    if (isinstance(history, _RestorationContext)
+            and history.row == row and history.installation == installation):
+        return history.transitions
     stream = [event for event in history if event.installation == installation]
     out = []
     for before, after in zip(stream, stream[1:]):
