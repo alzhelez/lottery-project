@@ -173,42 +173,38 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
     transition_counts: dict[str, dict[str, int]] = {}
     for installation, stream in prior_by_installation.items():
         contexts[installation] = {
-            row: deque(_row_history_window(stream, row, installation))
+            row: _RestorationContext(
+                _row_history_window(stream, row, installation), row, installation
+            )
             for row in ROWS
         }
         transition_counts[installation] = {
-            row: sum(
-                _valid_row_transition(left, right, row)
-                for left, right in zip(contexts[installation][row],
-                                       list(contexts[installation][row])[1:])
-            )
-            for row in ROWS
+            row: len(contexts[installation][row].transitions) for row in ROWS
         }
 
     def append_to_contexts(event: DrawEvent) -> None:
         installation = event.installation
         row_contexts = contexts.setdefault(
-            installation, {row: deque() for row in ROWS}
+            installation, {
+                row: _RestorationContext((), row, installation) for row in ROWS
+            }
         )
         counts = transition_counts.setdefault(
             installation, {row: 0 for row in ROWS}
         )
         for row in ROWS:
             window = row_contexts[row]
-            if window and _valid_row_transition(window[-1], event, row):
-                counts[row] += 1
             window.append(event)
+            counts[row] = len(window.transitions)
             while counts[row] > 1000:
-                first = window[0]
-                second = window[1]
-                if _valid_row_transition(first, second, row):
-                    counts[row] -= 1
                 window.popleft()
+                counts[row] = len(window.transitions)
             # _row_history_window starts at the left endpoint of the
             # 1,000th most recent valid transition, not at an earlier gap.
             while (counts[row] == 1000 and len(window) >= 2
                    and not _valid_row_transition(window[0], window[1], row)):
                 window.popleft()
+                counts[row] = len(window.transitions)
 
     restored_history: list[DrawEvent] = []
     ordered_events = sorted(events, key=lambda item: item.draw_no)
@@ -228,7 +224,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             for row in ROWS:
                 if rows.get(row) is not None or row_counts[row] < 5:
                     continue
-                prior = _RestorationContext(row_contexts[row], row, event.installation)
+                prior = row_contexts[row]
                 candidates = [
                     hypothesis_10(prior, row, event.installation),
                     hypothesis_12(prior, row, event.installation),
@@ -259,27 +255,6 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
 def _valid_row_transition(left: DrawEvent, right: DrawEvent, row: str) -> bool:
     return (validate_value(left.rows.get(row)) is not None
             and validate_value(right.rows.get(row)) is not None)
-
-
-class _RestorationContext(list):
-    """One row's bounded event window with derived data shared by all hypotheses."""
-    def __init__(self, events: Sequence[DrawEvent], row: str, installation: str):
-        super().__init__(events)
-        self.row = row
-        self.installation = installation
-        self.valid_events = []
-        self.transitions = []
-        stream = [event for event in self if event.installation == installation]
-        previous = None
-        for event in stream:
-            value = validate_value(event.rows.get(row))
-            if value is not None:
-                self.valid_events.append((event, value))
-            if previous is not None:
-                before_event, before_value = previous
-                if value is not None:
-                    self.transitions.append((before_event, before_value, event, value))
-            previous = (event, value) if value is not None else None
 
 
 def _events(history: Sequence[DrawEvent], row: str, installation: str,
