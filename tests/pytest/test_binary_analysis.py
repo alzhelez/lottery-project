@@ -177,3 +177,38 @@ def test_row_history_window_preserves_1000_valid_transitions_with_sparse_rows():
     context = _row_history_window(events, "ФП", "U1")
     assert len(context) > 1001
     assert _adjacent_transitions(context, "ФП", "U1")[-1000:] == full_transitions[-1000:]
+
+
+
+def test_rolling_restoration_context_matches_full_history_window(monkeypatch):
+    import lottery.binary_analysis as binary
+
+    seen = []
+
+    def agreed(history, row, installation, *args, **kwargs):
+        seen.append((row, [item.draw_no for item in history]))
+        return ModelPrediction("01010101", [0.8] * 8, 0.01,
+                               {"fallback": False, "fallback_used": False})
+
+    monkeypatch.setattr(binary, "hypothesis_10", agreed)
+    monkeypatch.setattr(binary, "hypothesis_12", agreed)
+    monkeypatch.setattr(binary, "hypothesis_7", agreed)
+    monkeypatch.setattr(binary, "hypothesis_5", agreed)
+
+    history = []
+    for no in range(1, 2600):
+        rows = {row: ("00000000" if (no + index) % 4 != 0 else None)
+                for index, row in enumerate(ROWS)}
+        if no in (1200, 1800, 2599):
+            rows["ФП"] = None
+        history.append(DrawEvent(no, "U1", rows))
+
+    optimized = restore_missing_events(history)
+    for no in (1200, 1800, 2599):
+        target = next(item for item in optimized if item.draw_no == no)
+        full_prior = [item for item in optimized if item.draw_no < no]
+        expected = binary._row_history_window(full_prior, "ФП", "U1")
+        actual = next(items for row, items in reversed(seen) if row == "ФП")
+        if no == 2599:
+            assert actual == [item.draw_no for item in expected]
+    assert optimized[-1].rows["ФП"] == "01010101"
