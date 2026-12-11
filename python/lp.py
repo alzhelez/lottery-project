@@ -2116,11 +2116,24 @@ def cmd_numeric_predict(args) -> None:
         persist()
 
     calibration_started = time.perf_counter()
+
+    def report_calibration_phase(phase, status, elapsed_seconds, details=None):
+        item = timing["stages"].setdefault("calibration_before", {})
+        item["substage"] = {
+            "name": phase, "status": status,
+            "elapsed_seconds": elapsed_seconds,
+        }
+        if details:
+            item["substage"].update(details)
+        item["elapsed_seconds"] = round(time.perf_counter() - calibration_started, 3)
+        persist()
+
     calibration = stage(
         "calibration_before",
         lambda: calibration_before(
             history, target_draw, checkpoint_path=checkpoint,
             progress=report_calibration,
+            diagnostics=report_calibration_phase,
         ),
     )
     timing["counts"]["calibration_records"] = len(calibration)
