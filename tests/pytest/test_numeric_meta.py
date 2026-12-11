@@ -376,11 +376,14 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
 
     monkeypatch.setattr(replay_module, "restore_missing_events", track_restore)
     monkeypatch.setattr(replay_module, "events_from_history", track_event_conversion)
+    progress_updates = []
     actual = calibration_before(
-        extended_history, 14700, checkpoint_path=checkpoint
+        extended_history, 14700, checkpoint_path=checkpoint,
+        progress=lambda done, total, last_no: progress_updates.append((done, total, last_no)),
     )
 
     assert actual == expected
+    assert progress_updates == [(0, 4, 14696), (4, 4, 14699)]
     # The event cache was already valid through 14695: only four new events
     # should be converted and restored, not the complete historical event stream.
     assert converted_suffixes == [14696]

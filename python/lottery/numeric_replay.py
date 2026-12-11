@@ -365,7 +365,8 @@ def prediction_events_before(history: Mapping, target_draw: int, *,
 
 
 def calibration_before(history: Mapping, target_draw: int, *,
-                       checkpoint_path: str | Path | None = None) -> list[dict]:
+                       checkpoint_path: str | Path | None = None,
+                       progress=None) -> list[dict]:
     """Return causal H14 calibration, extending verified checkpoints incrementally.
 
     The numeric replay checkpoint also tracks completed numeric replay chunks, so
@@ -442,9 +443,13 @@ def calibration_before(history: Mapping, target_draw: int, *,
         if event.draw_no <= last_no:
             prior_by_installation.setdefault(event.installation, []).append(event)
 
-    for event in events:
+    pending_events = [event for event in events
+                      if last_no < event.draw_no < target_draw]
+    for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
             continue
+        if progress and (event_index == 1 or event_index % 25 == 0):
+            progress(event_index - 1, len(pending_events), event.draw_no)
         row_histories = {
             row: _row_history_window(
                 prior_by_installation.get(event.installation, []), row, event.installation
@@ -474,6 +479,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
             streams.setdefault(key, []).append(record)
         calibration = [record for stream in streams.values() for record in stream[-50:]]
         prior_by_installation.setdefault(event.installation, []).append(event)
+        if progress and (event_index == len(pending_events) or event_index % 25 == 0):
+            progress(event_index, len(pending_events), event.draw_no)
 
     if checkpoint:
         # Persist only calibration progress here. Do not modify the main replay
