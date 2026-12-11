@@ -736,6 +736,27 @@ def calibration_before(history: Mapping, target_draw: int, *,
     process_started = time.perf_counter()
     report_phase("process_calibration_events", "running", process_started,
                  pending_events=len(pending_events))
+
+    def persist_calibration_checkpoint(through_no: int, processed_events: int) -> None:
+        if not checkpoint:
+            return
+        save_started = time.perf_counter()
+        report_phase("save_calibration_cache", "running", save_started,
+                     checkpoint_draw=through_no, processed_events=processed_events)
+        write_text(
+            checkpoint.with_name(checkpoint.stem + "_calibration.json"),
+            json.dumps({
+                "version": 1,
+                "last_draw_no": int(through_no),
+                "prefix_fingerprint": _history_prefix_fingerprint(history, through_no),
+                "calibration": calibration,
+                "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+            }, ensure_ascii=False, separators=(",", ":")),
+        )
+        report_phase("save_calibration_cache", "completed", save_started,
+                     checkpoint_draw=through_no, processed_events=processed_events,
+                     calibration_records=len(calibration))
+
     for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
             continue
@@ -770,26 +791,22 @@ def calibration_before(history: Mapping, target_draw: int, *,
         _append_calibration_context_event(
             row_contexts_by_installation, transition_counts, event
         )
+        if checkpoint and (
+            event_index % CALIBRATION_CHECKPOINT_EVERY == 0
+            or event_index == len(pending_events)
+        ):
+            # The sidecar advances independently from numeric replay chunks.
+            # A restart resumes strictly after this causally verified draw.
+            persist_calibration_checkpoint(event.draw_no, event_index)
         if progress and (event_index == len(pending_events) or event_index % 25 == 0):
             progress(event_index, len(pending_events), event.draw_no)
 
     report_phase("process_calibration_events", "completed", process_started,
                  processed_events=len(pending_events))
-    if checkpoint:
-        # Persist only calibration progress here. Do not modify the main replay
-        # checkpoint's last_draw_no/chunks, which represent numeric replay output.
-        phase_started = time.perf_counter()
-        report_phase("save_calibration_cache", "running", phase_started)
-        write_text(
-            checkpoint.with_name(checkpoint.stem + "_calibration.json"),
-            json.dumps({
-                "version": 1,
-                "last_draw_no": latest_prior_no,
-                "prefix_fingerprint": _history_prefix_fingerprint(history, latest_prior_no),
-                "calibration": calibration,
-                "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
-            }, ensure_ascii=False, separators=(",", ":")),
-        )
-        report_phase("save_calibration_cache", "completed", phase_started,
-                     calibration_records=len(calibration))
+    if checkpoint and pending_events and (
+        len(pending_events) % CALIBRATION_CHECKPOINT_EVERY != 0
+    ):
+        # Defensive final write if a future loop change bypasses the in-loop
+        # checkpoint condition for the final event.
+        persist_calibration_checkpoint(pending_events[-1].draw_no, len(pending_events))
     return calibration
