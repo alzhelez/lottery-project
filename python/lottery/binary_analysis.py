@@ -277,7 +277,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             counts[row] = window.transition_count
             while counts[row] > 1000:
                 window.popleft()
-                counts[row] = len(window.transitions)
+                counts[row] = window.transition_count
             # _row_history_window starts at the left endpoint of the
             # 1,000th most recent valid transition, not at an earlier gap.
             while (counts[row] == 1000 and len(window) >= 2
