@@ -537,8 +537,6 @@ def calibration_before(history: Mapping, target_draw: int, *,
     report_phase("load_event_cache", "completed", event_cache_phase_started,
                  cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
-    report_phase("load_event_cache", "completed", phase_started,
-                 event_count=len(events), cache_reused=used_event_cache)
     if event_cache:
         latest_event_no = max((event.draw_no for event in events), default=0)
         if latest_event_no:
