@@ -68,6 +68,11 @@ def _append_calibration_context_event(
             if len(window) >= 2 and _valid_row_transition(window[0], window[1], row):
                 counts[row] -= 1
             window.popleft()
+        # Match _row_history_window exactly: when the threshold is reached,
+        # discard any leading events before the oldest retained valid transition.
+        while (counts[row] == CALIBRATION_CONTEXT_TRANSITIONS and len(window) >= 2
+               and not _valid_row_transition(window[0], window[1], row)):
+            window.popleft()
 
 
 def _event_to_dict(event: DrawEvent) -> dict:
