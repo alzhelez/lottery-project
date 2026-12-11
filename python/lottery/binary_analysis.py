@@ -193,6 +193,10 @@ class _RestorationContext:
             self._transition_cache = list(self._transitions)
         return self._transition_cache
 
+    @property
+    def transition_count(self):
+        return len(self._transitions)
+
     def append(self, event: DrawEvent) -> None:
         value = validate_value(event.rows.get(self.row))
         if len(self):
@@ -254,7 +258,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
             for row in ROWS
         }
         transition_counts[installation] = {
-            row: len(contexts[installation][row].transitions) for row in ROWS
+            row: contexts[installation][row].transition_count for row in ROWS
         }
 
     def append_to_contexts(event: DrawEvent) -> None:
@@ -270,7 +274,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
         for row in ROWS:
             window = row_contexts[row]
             window.append(event)
-            counts[row] = len(window.transitions)
+            counts[row] = window.transition_count
             while counts[row] > 1000:
                 window.popleft()
                 counts[row] = len(window.transitions)
