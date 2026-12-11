@@ -388,10 +388,14 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
     assert actual == expected
     assert progress_updates == [(0, 4, 14696), (4, 4, 14699)]
     assert {phase for phase, _status, _details in diagnostic_updates} >= {
-        "load_calibration_cache", "load_event_cache",
+        "load_calibration_cache", "load_event_cache", "read_event_cache",
+        "validate_event_cache_fingerprint", "restore_event_cache_suffix",
         "prepare_calibration_contexts", "process_calibration_events",
         "save_calibration_cache",
     }
+    assert any(details and details.get("processed_suffix_events") == 4
+               for phase, status, details in diagnostic_updates
+               if phase == "restore_event_cache_suffix" and status == "running")
     assert all(status in {"running", "completed"}
                for _phase, status, _details in diagnostic_updates)
     # The event cache was already valid through 14695: only four new events

@@ -466,34 +466,77 @@ def calibration_before(history: Mapping, target_draw: int, *,
     if last_no >= latest_prior_no:
         return calibration
 
+    event_cache_phase_started = time.perf_counter()
+    report_phase("load_event_cache", "running", event_cache_phase_started)
     # Reuse the restored event cache and restore only the suffix when possible.
-    phase_started = time.perf_counter()
-    report_phase("load_event_cache", "running", phase_started)
+    # Record the expensive sub-operations separately: a timeout must identify
+    # whether cache parsing, fingerprint validation, suffix restoration, or a
+    # full cache rebuild is responsible.
     events: list[DrawEvent] | None = None
     used_event_cache = False
     event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
                    if checkpoint else None)
     if event_cache and event_cache.exists():
+        phase_started = time.perf_counter()
+        report_phase("read_event_cache", "running", phase_started,
+                     cache_bytes=event_cache.stat().st_size)
         try:
             cached = json.loads(event_cache.read_text(encoding="utf-8"))
+            report_phase("read_event_cache", "completed", phase_started,
+                         cached_events=len(cached.get("events") or []))
             cached_last = int(cached.get("last_draw_no") or 0)
-            if (cached.get("version") == 1 and 0 < cached_last <= latest_prior_no
-                    and cached.get("prefix_fingerprint") ==
-                    _history_prefix_fingerprint(history, cached_last)):
+            latest_history_no = max(draw_nos, default=0)
+            phase_started = time.perf_counter()
+            report_phase("validate_event_cache_fingerprint", "running", phase_started,
+                         cached_last_draw=cached_last, latest_history_draw=latest_history_no)
+            fingerprint_ok = (
+                cached.get("version") == 1 and cached_last > 0
+                and cached_last <= latest_history_no
+                and cached.get("prefix_fingerprint") ==
+                _history_prefix_fingerprint(history, cached_last)
+            )
+            report_phase("validate_event_cache_fingerprint", "completed", phase_started,
+                         fingerprint_valid=fingerprint_ok, cached_last_draw=cached_last)
+            if fingerprint_ok:
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
                 used_event_cache = True
+                phase_started = time.perf_counter()
+                report_phase("restore_event_cache_suffix", "running", phase_started,
+                             cached_events=len(events), suffix_start=cached_last + 1)
                 raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
-                    events.extend(restore_missing_events(raw_new, prior_events=events))
-        except (OSError, ValueError, TypeError, KeyError):
+                    def report_restore(done, total, draw_no):
+                        report_phase(
+                            "restore_event_cache_suffix", "running", phase_started,
+                            cached_events=len(events), suffix_events=total,
+                            processed_suffix_events=done, last_processed_draw=draw_no,
+                        )
+                    events.extend(restore_missing_events(
+                        raw_new, prior_events=events, progress=report_restore
+                    ))
+                report_phase("restore_event_cache_suffix", "completed", phase_started,
+                             cached_events=len(events), suffix_events=len(raw_new))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
             events = None
-
+            report_phase("read_event_cache", "failed", phase_started,
+                         error=f"{type(exc).__name__}: {exc}")
     if events is None:
-        events = restore_missing_events(events_from_history(history))
-
+        phase_started = time.perf_counter()
+        report_phase("rebuild_event_cache_full", "running", phase_started,
+                     history_draws=len(draw_nos), cache_reused=False)
+        raw_events = events_from_history(history)
+        def report_full_restore(done, total, draw_no):
+            report_phase(
+                "rebuild_event_cache_full", "running", phase_started,
+                history_events=total, processed_events=done,
+                last_processed_draw=draw_no,
+            )
+        events = restore_missing_events(raw_events, progress=report_full_restore)
+        report_phase("rebuild_event_cache_full", "completed", phase_started,
+                     event_count=len(events), cache_reused=False)
+    report_phase("load_event_cache", "completed", event_cache_phase_started,
+                 cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
-    report_phase("load_event_cache", "completed", phase_started,
-                 event_count=len(events), cache_reused=used_event_cache)
     if event_cache:
         latest_event_no = max((event.draw_no for event in events), default=0)
         if latest_event_no:
