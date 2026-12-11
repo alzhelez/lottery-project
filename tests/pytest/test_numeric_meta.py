@@ -715,3 +715,30 @@ def test_calibration_before_predicts_only_records_retained_in_each_stream(monkey
             ]
             assert len(row_records) == 50
             assert [record["draw_no"] for record in row_records] == expected
+
+
+
+def test_h5_peer_activity_cache_preserves_predictions():
+    from lottery.binary_analysis import DrawEvent, ROWS, hypothesis_5
+
+    events = [
+        DrawEvent(
+            15000 + index, "U1",
+            {
+                row: f"{(index * 29 + row_index * 17) % 256:08b}"
+                for row_index, row in enumerate(ROWS)
+            },
+        )
+        for index in range(80)
+    ]
+    cache = {}
+    for row in ROWS:
+        expected = hypothesis_5(events, row, "U1")
+        actual = hypothesis_5(
+            events, row, "U1", peer_activity_cache=cache
+        )
+        assert actual.bits == expected.bits
+        assert actual.bit_probabilities == expected.bit_probabilities
+        assert actual.diagnostics == expected.diagnostics
+
+    assert len(cache) == len(events)
