@@ -453,3 +453,40 @@ def test_prediction_events_use_cache_and_restore_only_new_suffix(tmp_path, monke
     appended = prediction_events_before(extended, 210, checkpoint_path=checkpoint)
     assert [event.draw_no for event in appended] == draw_nos + [208, 209]
     assert requested_suffixes == [208]
+
+
+def test_calibration_sliding_context_matches_reference_window_with_missing_rows():
+    from lottery.binary_analysis import DrawEvent, ROWS, _row_history_window
+    from lottery.numeric_replay import (
+        _append_calibration_context_event, _build_calibration_contexts,
+    )
+
+    events = []
+    for index in range(1300):
+        rows = {
+            row: (None if (index + row_index * 7) % 29 == 0
+                  else f"{(index * 13 + row_index * 17) % 256:08b}")
+            for row_index, row in enumerate(ROWS)
+        }
+        events.append(DrawEvent(15000 + index, "U1", rows))
+
+    seed = events[:1050]
+    prior_by_installation = {"U1": list(seed)}
+    contexts = _build_calibration_contexts(prior_by_installation, {"U1"})
+    transition_counts = {
+        "U1": {
+            row: sum(
+                _row_history_window(seed, row, "U1")[i].rows.get(row) is not None
+                and _row_history_window(seed, row, "U1")[i + 1].rows.get(row) is not None
+                for i in range(len(_row_history_window(seed, row, "U1")) - 1)
+            )
+            for row in ROWS
+        }
+    }
+
+    for event in events[1050:]:
+        for row in ROWS:
+            expected = _row_history_window(prior_by_installation["U1"], row, "U1")
+            assert list(contexts["U1"][row]) == expected
+        _append_calibration_context_event(contexts, transition_counts, event)
+        prior_by_installation["U1"].append(event)
