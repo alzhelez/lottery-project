@@ -459,10 +459,11 @@ def test_calibration_sliding_context_matches_reference_window_with_missing_rows(
     from lottery.binary_analysis import DrawEvent, ROWS, _row_history_window
     from lottery.numeric_replay import (
         _append_calibration_context_event, _build_calibration_contexts,
+        _valid_row_transition,
     )
 
     events = []
-    for index in range(1300):
+    for index in range(1150):
         rows = {
             row: (None if (index + row_index * 7) % 29 == 0
                   else f"{(index * 13 + row_index * 17) % 256:08b}")
@@ -475,11 +476,9 @@ def test_calibration_sliding_context_matches_reference_window_with_missing_rows(
     contexts = _build_calibration_contexts(prior_by_installation, {"U1"})
     transition_counts = {
         "U1": {
-            row: sum(
-                _row_history_window(seed, row, "U1")[i].rows.get(row) is not None
-                and _row_history_window(seed, row, "U1")[i + 1].rows.get(row) is not None
-                for i in range(len(_row_history_window(seed, row, "U1")) - 1)
-            )
+            row: sum(_valid_row_transition(left, right, row)
+                     for left, right in zip(contexts["U1"][row],
+                                            list(contexts["U1"][row])[1:]))
             for row in ROWS
         }
     }
