@@ -525,6 +525,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     phase_started = time.perf_counter()
     report_phase("load_calibration_cache", "running", phase_started)
     saved_candidates: list[tuple[int, list[dict], str]] = []
+    stale_saved_candidates: list[tuple[int, list[dict], str]] = []
     if checkpoint:
         # Prefer the calibration sidecar when it is newer than the numeric replay
         # checkpoint. The latter must remain untouched until replay chunks catch up.
@@ -533,13 +534,14 @@ def calibration_before(history: Mapping, target_draw: int, *,
             try:
                 saved = json.loads(candidate.read_text(encoding="utf-8"))
                 last_no = int(saved.get("last_draw_no") or 0)
-                if (saved.get("version") == 1 and 0 < last_no <= latest_prior_no
-                        and saved.get("prefix_fingerprint") ==
-                        _history_prefix_fingerprint(history, last_no)):
-                    saved_candidates.append((
+                if saved.get("version") == 1 and 0 < last_no <= latest_prior_no:
+                    candidate = (
                         last_no, list(saved.get("calibration") or []),
                         saved.get("prefix_fingerprint"),
-                    ))
+                    )
+                    stale_saved_candidates.append(candidate)
+                    if saved.get("prefix_fingerprint") == _history_prefix_fingerprint(history, last_no):
+                        saved_candidates.append(candidate)
             except (OSError, ValueError, TypeError):
                 continue
     report_phase("load_calibration_cache", "completed", phase_started,
@@ -658,6 +660,43 @@ def calibration_before(history: Mapping, target_draw: int, *,
         events = restore_missing_events(raw_events, progress=report_full_restore)
         report_phase("rebuild_event_cache_full", "completed", phase_started,
                      event_count=len(events), cache_reused=False)
+    # If the whole-prefix fingerprint changed, the event-level reconciliation
+    # tells us whether the old calibration checkpoint is still causally usable.
+    # Reuse it unchanged when no raw event changed. If a change occurred, retain
+    # only the pre-change calibration window, and only when every retained
+    # installation/row stream still has its complete 50-record context.
+    if not saved_candidates and stale_saved_candidates and used_event_cache:
+        if reconciled_first_changed is None:
+            saved_candidates.extend(stale_saved_candidates)
+        else:
+            for candidate_last, candidate_calibration, candidate_fingerprint in sorted(
+                stale_saved_candidates, key=lambda item: item[0], reverse=True
+            ):
+                if candidate_last < reconciled_first_changed:
+                    continue
+                prior_calibration = [
+                    record for record in candidate_calibration
+                    if int(record.get("draw_no", 0)) < reconciled_first_changed
+                ]
+                streams: dict[tuple[str, str], int] = {}
+                for record in prior_calibration:
+                    key = (str(record.get("installation")), str(record.get("row")))
+                    streams[key] = streams.get(key, 0) + 1
+                if streams and all(count >= 50 for count in streams.values()):
+                    saved_candidates.append((
+                        reconciled_first_changed - 1, prior_calibration,
+                        candidate_fingerprint,
+                    ))
+                    break
+
+    if not saved_candidates and stale_saved_candidates and used_event_cache:
+        report_phase("reconcile_calibration_cache", "completed", time.perf_counter(),
+                     reused=False, first_changed_draw=reconciled_first_changed,
+                     reason="insufficient_pre_change_calibration_window")
+    elif saved_candidates and stale_saved_candidates:
+        report_phase("reconcile_calibration_cache", "completed", time.perf_counter(),
+                     reused=True, first_changed_draw=reconciled_first_changed,
+                     calibration_records=len(saved_candidates[-1][1]))
     report_phase("load_event_cache", "completed", event_cache_phase_started,
                  cache_reused=used_event_cache, event_count=len(events))
     events.sort(key=lambda event: event.draw_no)
