@@ -2119,12 +2119,30 @@ def cmd_numeric_predict(args) -> None:
 
     def report_calibration_phase(phase, status, elapsed_seconds, details=None):
         item = timing["stages"].setdefault("calibration_before", {})
+        # Keep a cumulative record for every diagnostic phase. Progress callbacks
+        # report only counters, so replacing the current substage must not erase
+        # the cache validation/rejection details emitted when the phase started.
+        phase_diagnostics = item.setdefault("phase_diagnostics", {})
+        phase_record = phase_diagnostics.setdefault(phase, {})
+        phase_record.update({
+            "status": status,
+            "elapsed_seconds": elapsed_seconds,
+        })
+        if details:
+            phase_record.update(details)
+        if phase == "rebuild_event_cache_full" and details:
+            reason = details.get("cache_rejection_reason")
+            if reason is not None:
+                item["cache_rejection_reason"] = reason
         item["substage"] = {
             "name": phase, "status": status,
             "elapsed_seconds": elapsed_seconds,
         }
         if details:
             item["substage"].update(details)
+        # Keep the rejection reason visible during subsequent progress updates.
+        if phase == "rebuild_event_cache_full" and item.get("cache_rejection_reason") is not None:
+            item["substage"]["cache_rejection_reason"] = item["cache_rejection_reason"]
         item["elapsed_seconds"] = round(time.perf_counter() - calibration_started, 3)
         persist()
 
