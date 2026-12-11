@@ -170,7 +170,7 @@ def restore_missing_events(events: Sequence[DrawEvent], *,
     restored_history: list[DrawEvent] = []
     ordered_events = sorted(events, key=lambda item: item.draw_no)
     for event_index, event in enumerate(ordered_events, start=1):
-        if progress and (event_index == 1 or event_index % 10 == 0
+        if progress and (event_index == 1 or event_index % 100 == 0
                          or event_index == len(ordered_events)):
             progress(event_index, len(ordered_events), event.draw_no)
         rows = dict(event.rows)
