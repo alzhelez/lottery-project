@@ -792,7 +792,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
             progress(event_index - 1, len(pending_events), event.draw_no)
         rows_to_calibrate = selected_rows_by_draw.get(event.draw_no, set())
         if rows_to_calibrate:
-                row_histories = row_contexts_by_installation.get(
+            row_histories = row_contexts_by_installation.get(
                 target_installation,
                 {row: _RestorationContext((), row, target_installation) for row in ROWS},
             )
