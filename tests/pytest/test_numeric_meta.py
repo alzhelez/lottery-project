@@ -692,7 +692,7 @@ def test_calibration_before_predicts_only_records_retained_in_each_stream(monkey
     predicted_draws = []
 
     def fast_predict(_history, draw_no, _installation, _calibration,
-                     row_names=ROWS, row_histories=None):
+                     row_names=ROWS, row_histories=None, **_kwargs):
         predicted_draws.append(draw_no)
         return SimpleNamespace(raw_predictions={
             row: {
@@ -742,3 +742,86 @@ def test_h5_peer_activity_cache_preserves_predictions():
         assert actual.diagnostics == expected.diagnostics
 
     assert len(cache) == len(events)
+
+
+
+def test_calibration_checkpoints_advance_fingerprint_incrementally(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import lottery.numeric_replay as replay_module
+    from lottery.binary_analysis import ROWS
+    from lottery.numeric_replay import calibration_before
+
+    draw_nos = list(range(14000, 14080))
+    target_draw = 14080
+    source_names = [
+        "final", "analysis_best", "analysis_consensus", "chaos", "godmode", "golden",
+        "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2",
+    ]
+    encoded = "1,2,3,4|21,22,23,24"
+    history = {
+        "version": 1,
+        "draws": {"nos": draw_nos, "actual": [encoded] * len(draw_nos)},
+        "blocks": [{"lo": 1, "hi": 20}, {"lo": 21, "hi": 40}],
+        "sources": {
+            source: {"nos": draw_nos, "numbers": [encoded] * len(draw_nos)}
+            for source in source_names
+        },
+    }
+
+    def fast_predict(_history, _draw_no, _installation, _calibration,
+                     row_names=ROWS, **_kwargs):
+        return SimpleNamespace(raw_predictions={
+            row: {
+                key: SimpleNamespace(bit_probabilities=[0.25] * 8)
+                for key in ("10", "12", "7", "5")
+            }
+            for row in row_names
+        })
+
+    monkeypatch.setattr(replay_module, "predict", fast_predict)
+    original_fingerprint = replay_module._history_prefix_fingerprint
+    fingerprint_calls = []
+
+    def counted_fingerprint(payload, through_no):
+        fingerprint_calls.append(through_no)
+        return original_fingerprint(payload, through_no)
+
+    monkeypatch.setattr(replay_module, "_history_prefix_fingerprint", counted_fingerprint)
+    checkpoint = tmp_path / "numeric_meta_replay_checkpoint.json"
+    calibration_before(history, target_draw, checkpoint_path=checkpoint)
+
+    # Four checkpoint writes must not each re-hash the growing full history.
+    assert len(fingerprint_calls) == 2
+    sidecar = checkpoint.with_name(checkpoint.stem + "_calibration.json")
+    saved = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert saved["last_draw_no"] == draw_nos[-1]
+    assert saved["prefix_fingerprint"] == original_fingerprint(history, draw_nos[-1])
+
+
+def test_predict_reuses_peer_activity_cache_across_calibration_targets():
+    from lottery.binary_analysis import DrawEvent, ROWS, predict
+
+    events = [
+        DrawEvent(
+            15000 + index, "U1",
+            {
+                row: f"{(index * 29 + row_index * 17) % 256:08b}"
+                for row_index, row in enumerate(ROWS)
+            },
+        )
+        for index in range(80)
+    ]
+    shared_cache = {}
+    predict(events, 15080, "U1", raw_only=True, peer_activity_cache=shared_cache)
+    assert len(shared_cache) == len(events)
+    actual = predict(
+        events, 15081, "U1", raw_only=True, peer_activity_cache=shared_cache
+    )
+    expected = predict(events, 15081, "U1", raw_only=True)
+    assert len(shared_cache) == len(events)
+    for row in ROWS:
+        for model in ("10", "12", "7", "5"):
+            assert actual.raw_predictions[row][model].bits == expected.raw_predictions[row][model].bits
+            assert (actual.raw_predictions[row][model].bit_probabilities
+                    == expected.raw_predictions[row][model].bit_probabilities)
