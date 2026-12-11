@@ -10,6 +10,7 @@ from typing import Mapping
 from collections import deque
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from .fsutil import write_text
@@ -427,10 +428,10 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     def report_phase(name: str, status: str, started: float, **details) -> None:
         if diagnostics:
-            diagnostics(name, status, round(__import__("time").perf_counter() - started, 3),
+            diagnostics(name, status, round(time.perf_counter() - started, 3),
                         details or None)
 
-    phase_started = __import__("time").perf_counter()
+    phase_started = time.perf_counter()
     report_phase("load_calibration_cache", "running", phase_started)
     saved_candidates: list[tuple[int, list[dict], str]] = []
     if checkpoint:
@@ -462,7 +463,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
         return calibration
 
     # Reuse the restored event cache and restore only the suffix when possible.
-    phase_started = __import__("time").perf_counter()
+    phase_started = time.perf_counter()
     report_phase("load_event_cache", "running", phase_started)
     events: list[DrawEvent] | None = None
     used_event_cache = False
@@ -497,7 +498,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
                 "prefix_fingerprint": _history_prefix_fingerprint(history, latest_event_no),
                 "events": [_event_to_dict(event) for event in events],
             }, ensure_ascii=False, separators=(",", ":")))
-    phase_started = __import__("time").perf_counter()
+    phase_started = time.perf_counter()
     report_phase("prepare_calibration_contexts", "running", phase_started)
     prior_by_installation: dict[str, list[DrawEvent]] = {}
     for event in events:
@@ -521,7 +522,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     report_phase("prepare_calibration_contexts", "completed", phase_started,
                  pending_events=len(pending_events),
                  installations=sorted(active_installations))
-    process_started = __import__("time").perf_counter()
+    process_started = time.perf_counter()
     report_phase("process_calibration_events", "running", process_started,
                  pending_events=len(pending_events))
     for event_index, event in enumerate(pending_events, start=1):
@@ -568,7 +569,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     if checkpoint:
         # Persist only calibration progress here. Do not modify the main replay
         # checkpoint's last_draw_no/chunks, which represent numeric replay output.
-        phase_started = __import__("time").perf_counter()
+        phase_started = time.perf_counter()
         report_phase("save_calibration_cache", "running", phase_started)
         write_text(
             checkpoint.with_name(checkpoint.stem + "_calibration.json"),
