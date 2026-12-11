@@ -209,6 +209,7 @@ def replay_numeric_draws(history: Mapping, *, start_no: int | None = None,
                     and cached.get("prefix_fingerprint") ==
                     _history_prefix_fingerprint(history, cached_last)):
                 events = [_event_from_dict(item) for item in cached.get("events") or []]
+                used_event_cache = True
                 raw_new = events_from_history(history, start_no=cached_last + 1)
                 if raw_new:
                     events.extend(restore_missing_events(raw_new, prior_events=events))
@@ -464,6 +465,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
     phase_started = __import__("time").perf_counter()
     report_phase("load_event_cache", "running", phase_started)
     events: list[DrawEvent] | None = None
+    used_event_cache = False
     event_cache = (checkpoint.with_name(checkpoint.stem + "_events.json")
                    if checkpoint else None)
     if event_cache and event_cache.exists():
@@ -485,7 +487,7 @@ def calibration_before(history: Mapping, target_draw: int, *,
 
     events.sort(key=lambda event: event.draw_no)
     report_phase("load_event_cache", "completed", phase_started,
-                 event_count=len(events), cache_reused=events is not None)
+                 event_count=len(events), cache_reused=used_event_cache)
     if event_cache:
         latest_event_no = max((event.draw_no for event in events), default=0)
         if latest_event_no:
@@ -519,8 +521,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
     report_phase("prepare_calibration_contexts", "completed", phase_started,
                  pending_events=len(pending_events),
                  installations=sorted(active_installations))
-    phase_started = __import__("time").perf_counter()
-    report_phase("process_calibration_events", "running", phase_started,
+    process_started = __import__("time").perf_counter()
+    report_phase("process_calibration_events", "running", process_started,
                  pending_events=len(pending_events))
     for event_index, event in enumerate(pending_events, start=1):
         if event.draw_no <= last_no or event.draw_no >= target_draw:
@@ -561,6 +563,8 @@ def calibration_before(history: Mapping, target_draw: int, *,
         if progress and (event_index == len(pending_events) or event_index % 25 == 0):
             progress(event_index, len(pending_events), event.draw_no)
 
+    report_phase("process_calibration_events", "completed", process_started,
+                 processed_events=len(pending_events))
     if checkpoint:
         # Persist only calibration progress here. Do not modify the main replay
         # checkpoint's last_draw_no/chunks, which represent numeric replay output.
@@ -578,6 +582,4 @@ def calibration_before(history: Mapping, target_draw: int, *,
         )
         report_phase("save_calibration_cache", "completed", phase_started,
                      calibration_records=len(calibration))
-    report_phase("process_calibration_events", "completed", phase_started,
-                 processed_events=len(pending_events))
     return calibration
