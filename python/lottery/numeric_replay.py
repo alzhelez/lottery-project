@@ -586,12 +586,32 @@ def calibration_before(history: Mapping, target_draw: int, *,
                             suffix_events=total, processed_suffix_events=done,
                             last_processed_draw=draw_no,
                         )
-                    events, reconciled_first_changed, reused_prefix_events = (
-                        _reconcile_event_cache(
-                            cached_items, history, cached_last, latest_history_no,
-                            progress=report_restore,
+                    if fingerprint_valid:
+                        # A verified prefix needs no row-by-row reconciliation.
+                        # Convert only newly appended draws; scanning the entire
+                        # history here would defeat the incremental cache.
+                        events = sorted(
+                            (_event_from_dict(item) for item in cached_items),
+                            key=lambda event: event.draw_no,
                         )
-                    )
+                        reused_prefix_events = len(events)
+                        raw_suffix = events_from_history(
+                            history, start_no=cached_last + 1
+                        )
+                        if raw_suffix:
+                            events.extend(restore_missing_events(
+                                raw_suffix, prior_events=events,
+                                progress=report_restore,
+                            ))
+                    else:
+                        # A mismatched fingerprint may reflect corrected historical
+                        # observations, so compare raw events before trusting a prefix.
+                        events, reconciled_first_changed, reused_prefix_events = (
+                            _reconcile_event_cache(
+                                cached_items, history, cached_last, latest_history_no,
+                                progress=report_restore,
+                            )
+                        )
                     used_event_cache = True
                     cache_rejection_reason = (
                         "valid" if fingerprint_valid else "prefix_fingerprint_mismatch_reconciled"
