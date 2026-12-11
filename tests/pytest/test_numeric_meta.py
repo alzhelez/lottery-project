@@ -383,7 +383,7 @@ def test_calibration_before_extends_stale_checkpoint_incrementally_and_caches_si
     )
 
     assert actual == expected
-    assert progress_updates == [(4, 4, 14699)]
+    assert progress_updates == [(0, 4, 14696), (4, 4, 14699)]
     # The event cache was already valid through 14695: only four new events
     # should be converted and restored, not the complete historical event stream.
     assert converted_suffixes == [14696]
