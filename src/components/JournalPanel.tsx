@@ -58,7 +58,7 @@ const ORDER = ['final', 'chaos', 'analysis_best', 'analysis_consensus', 'godmode
   'final_v2', 'consensus_v2', 'godmode_v2', 'least_v2']
 
 function drawTime(entry: Entry): string | null {
-  const match = /(?:^|\\s)(\\d{2}:\\d{2})(?::\\d{2})?$/.exec(entry.draw_date ?? '')
+  const match = /(?:^|\s)(\d{2}:\d{2})(?::\d{2})?$/.exec(entry.draw_date ?? '')
   return match?.[1] ?? null
 }
 
