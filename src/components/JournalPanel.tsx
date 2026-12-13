@@ -57,6 +57,11 @@ const SOURCE_TITLE: Record<string, string> = {
 const ORDER = ['final', 'chaos', 'analysis_best', 'analysis_consensus', 'godmode', 'experiment', 'golden', 'least',
   'final_v2', 'consensus_v2', 'godmode_v2', 'least_v2']
 
+function drawTime(entry: Entry): string | null {
+  const match = /(?:^|\\s)(\\d{2}:\\d{2})(?::\\d{2})?$/.exec(entry.draw_date ?? '')
+  return match?.[1] ?? null
+}
+
 const STATUS: Record<Entry['status'], string> = {
   pending: 'ждёт тиража', checked: 'сверен', late: 'после тиража', invalid: 'не сверить',
 }
@@ -64,6 +69,8 @@ const STATUS: Record<Entry['status'], string> = {
 export function JournalPanel({ info }: { info: Info }) {
   const [data, setData] = useState<{ entries: Entry[]; summary: Summary[]; counts?: { journal: number; retro: number }; byMechanism?: Array<{ mechanism: string; title: string; summary: Summary[] }> } | null>(null)
   const [source, setSource] = useState('all')
+  const [selectedTimes, setSelectedTimes] = useState<string[]>([])
+  const [selectedMechanisms, setSelectedMechanisms] = useState<Array<'L' | 'R'>>([])
   const [limit, setLimit] = useState(30)
   const [exportDays, setExportDays] = useState(7)
   const [exportDraws, setExportDraws] = useState(100)
@@ -82,7 +89,29 @@ export function JournalPanel({ info }: { info: Info }) {
   useEffect(() => { load() }, [load])
 
   if (!data) return null
-  const entries = data.entries.filter((e) => source === 'all' || e.source === source)
+  const sourceEntries = data.entries.filter((e) => source === 'all' || e.source === source)
+  const timeOptions = [...new Set(sourceEntries.map(drawTime).filter((value): value is string => Boolean(value)))].sort()
+  const mechanismOptions = (['L', 'R'] as const).filter((mechanism) => sourceEntries.some((entry) => entry.mechanism === mechanism))
+  const timeAvailable = (time: string) => selectedMechanisms.length === 0 || sourceEntries.some((entry) =>
+    drawTime(entry) === time && selectedMechanisms.includes(entry.mechanism as 'L' | 'R'))
+  const mechanismAvailable = (mechanism: 'L' | 'R') => selectedTimes.length === 0 || sourceEntries.some((entry) =>
+    selectedTimes.includes(drawTime(entry) ?? '') && entry.mechanism === mechanism)
+  const toggleTime = (time: string) => setSelectedTimes((current) => {
+    const next = current.includes(time) ? current.filter((value) => value !== time) : [...current, time]
+    if (next.length && selectedMechanisms.length && !sourceEntries.some((entry) =>
+      next.includes(drawTime(entry) ?? '') && selectedMechanisms.includes(entry.mechanism as 'L' | 'R'))) return current
+    return next
+  })
+  const toggleMechanism = (mechanism: 'L' | 'R') => setSelectedMechanisms((current) => {
+    const next = current.includes(mechanism) ? current.filter((value) => value !== mechanism) : [...current, mechanism]
+    if (next.length && selectedTimes.length && !sourceEntries.some((entry) =>
+      selectedTimes.includes(drawTime(entry) ?? '') && next.includes(entry.mechanism as 'L' | 'R'))) return current
+    return next
+  })
+  const entries = sourceEntries.filter((entry) =>
+    (!selectedTimes.length || selectedTimes.includes(drawTime(entry) ?? '')) &&
+    (!selectedMechanisms.length || (entry.mechanism != null && selectedMechanisms.includes(entry.mechanism)))
+  )
   // «Все»: одна строка на тираж, прогнозы источников раскрываются по нажатию
   const groups: Array<{ no: number; items: Entry[] }> = []
   const byNo = new Map<number, Entry[]>()
@@ -103,6 +132,7 @@ export function JournalPanel({ info }: { info: Info }) {
     allByNo.get(entry.draw_no)!.push(entry)
   }
   const collectivelyCovered = new Set<number>()
+  const uncoveredByNo = new Map<number, number[][]>()
   for (const [drawNo, items] of allByNo) {
     const actual = items.find((entry) => entry.status === 'checked' && entry.actual)?.actual
     if (!actual?.length) continue
@@ -113,9 +143,9 @@ export function JournalPanel({ info }: { info: Info }) {
         if (union[index]) for (const number of block) union[index].add(number)
       })
     }
-    if (actual.every((block, index) => block.every((number) => union[index]?.has(number)))) {
-      collectivelyCovered.add(drawNo)
-    }
+    const missed = actual.map((block, index) => block.filter((number) => !union[index]?.has(number)))
+    uncoveredByNo.set(drawNo, missed)
+    if (missed.every((block) => block.length === 0)) collectivelyCovered.add(drawNo)
   }
   const collectiveDrawCount = allByNo.size
   // фильтр — по всем источникам списка, включая те, что есть только в анализе за период
@@ -225,6 +255,36 @@ export function JournalPanel({ info }: { info: Info }) {
             ))}
           </div>
 
+          <div className="journal-draw-filters" data-testid="journal-draw-filters">
+            <div className="journal-filter-group" data-testid="journal-time-filter">
+              <span className="muted small">Время тиража:</span>
+              {timeOptions.map((time) => {
+                const selected = selectedTimes.includes(time)
+                return <button key={time} type="button" className={`chip ${selected ? 'on' : ''}`}
+                  aria-pressed={selected} disabled={!selected && !timeAvailable(time)}
+                  data-testid={`journal-time-${time.replace(':', '-')}`} onClick={() => toggleTime(time)}>{time}</button>
+              })}
+              {timeOptions.length === 0 && <span className="muted small">нет данных</span>}
+            </div>
+            <div className="journal-filter-group" data-testid="journal-mechanism-filter">
+              <span className="muted small">Генератор чисел:</span>
+              {mechanismOptions.map((mechanism) => {
+                const selected = selectedMechanisms.includes(mechanism)
+                return <button key={mechanism} type="button" className={`chip ${selected ? 'on' : ''}`}
+                  aria-pressed={selected} disabled={!selected && !mechanismAvailable(mechanism)}
+                  data-testid={`journal-mechanism-${mechanism}`} onClick={() => toggleMechanism(mechanism)}>
+                  {mechanism === 'L' ? 'Лототрон' : 'ГСЧ'}
+                </button>
+              })}
+              {mechanismOptions.length === 0 && <span className="muted small">нет данных</span>}
+            </div>
+            {(selectedTimes.length > 0 || selectedMechanisms.length > 0) && (
+              <button type="button" className="link-btn" data-testid="journal-clear-draw-filters"
+                onClick={() => { setSelectedTimes([]); setSelectedMechanisms([]) }}>Сбросить фильтры</button>
+            )}
+            {entries.length === 0 && <span className="muted small" data-testid="journal-filter-empty">По выбранной комбинации фильтров данных нет.</span>}
+          </div>
+
           <div className="table-wrap">
             {source === 'all' ? (
               <table className="data" data-testid="journal-entries">
@@ -251,7 +311,7 @@ export function JournalPanel({ info }: { info: Info }) {
                         </td>
                         <td>{g.items.length} {plural(g.items.length, 'источник', 'источника', 'источников')}
                           <span className="sub">{g.items.map((e) => e.source_title).join(', ')}</span></td>
-                        <td className="journal-actual">{actual ? <BlockBalls blocks={actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
+                        <td className="journal-actual">{actual ? <BlockBalls blocks={actual} missed={uncoveredByNo.get(g.no)} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
                         <td className="r num">
                           {g.items.map((e) => (
                             <span key={e.id} className="hit-chip" title={e.source_title}>{SHORT[e.source] ?? e.source_title.slice(0, 1)} {e.hits ?? '—'}</span>
@@ -295,7 +355,7 @@ export function JournalPanel({ info }: { info: Info }) {
                         {e.status === 'pending' && lastNo >= e.draw_no && <span className="sub">тиража нет в архиве</span>}</td>
                       <td>{e.source_title}{e.detail && <span className="sub">{e.detail}</span>}</td>
                       <td><BlockBalls blocks={e.numbers} actual={e.actual} size="sm" /></td>
-                      <td className="journal-actual">{e.actual ? <BlockBalls blocks={e.actual} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
+                      <td className="journal-actual">{e.actual ? <BlockBalls blocks={e.actual} missed={uncoveredByNo.get(e.draw_no)} tone="actual" size="sm" /> : <span className="muted">—</span>}</td>
                       <td className="r num">{e.hits ?? '—'}</td>
                       <td className="r num">{e.expected != null ? num(e.expected, 2) : '—'}</td>
                       <td className="r num">{e.won != null ? nf.format(e.won) : '—'}</td>
