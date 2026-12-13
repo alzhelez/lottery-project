@@ -33,7 +33,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     path.join(dataDir(), 'rules', `${slug}.json`),
   )
   const mechanismFor = (drawDate?: string): 'L' | 'R' | null => {
-    const hhmm = drawDate?.match(/(\\d{2}:\\d{2})/)?.[1]
+    const hhmm = drawDate?.match(/(\d{2}:\d{2})/)?.[1]
     if (!hhmm) return rules?.schedule?.lototron !== rules?.schedule?.rng
       ? (rules?.schedule?.lototron ? 'L' : 'R') : null
     const scheduled = rules?.schedule?.times?.[hhmm]
