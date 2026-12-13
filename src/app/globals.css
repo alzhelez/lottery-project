@@ -276,6 +276,7 @@ tbody tr:hover td { background: color-mix(in srgb, var(--card-2) 60%, transparen
 .ball-hit { background: radial-gradient(circle at 34% 28%, #d8f7e8 0 12%, #46c98f 52%, #17794c 100%); color: #fff;
   box-shadow: 0 3px 12px rgba(63, 196, 138, .35); }
 .ball-actual { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.ball-missed { background: radial-gradient(circle at 34% 28%, #ffe1e1 0 12%, #ed6262 52%, #a82020 100%); color: #fff; box-shadow: 0 2px 9px rgba(190, 35, 35, .35); }
 /* число есть в прогнозе каждого метода — бирюзовая обводка поверх любого шара */
 .ball-common { box-shadow: 0 0 0 2px var(--card), 0 0 0 4.5px var(--link), 0 3px 12px rgba(92, 200, 220, .45); }
 .ball-plain { background: var(--card-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
@@ -373,12 +374,15 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .digital-theory-input { display: block; width: 100%; min-height: 15rem; margin: .8rem 0; padding: .8rem; font: .9rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
 .digital-theory-results { margin-top: 1.2rem; border-top: 1px solid var(--line-soft); padding-top: .8rem; }
 .digital-theory-rows { display: grid; gap: .55rem; }
-.digital-theory-row { display: grid; grid-template-columns: minmax(12rem, 1fr) auto minmax(10rem, 1fr); align-items: center; gap: .6rem; padding: .5rem 0; border-bottom: 1px solid var(--line-soft); }
+.digital-theory-row { display: grid; grid-template-columns: minmax(12rem, 1fr) auto minmax(10rem, 1fr) auto; align-items: center; gap: .6rem; padding: .5rem 0; border-bottom: 1px solid var(--line-soft); }
+.digital-copy-button { white-space: nowrap; }
+.numeric-prediction-output { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .digital-theory-total { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .8rem; background: var(--card-2); border-radius: var(--radius-s); }
+.digital-theory-total .digital-copy-button { margin-left: auto; }
 .ball-repeat { box-shadow: 0 0 0 2px var(--card), 0 0 0 4.5px var(--warn), 0 3px 12px rgba(242, 179, 61, .38); }
 .journal-actual { min-width: 14rem; width: 18rem; white-space: nowrap; }
 .digital-count-label input { width: 6rem; }
-@media (max-width: 680px) { .digital-theory-row { grid-template-columns: 1fr; gap: .25rem; } .digital-theory-dialog { padding: 1rem; } }
+@media (max-width: 680px) { .digital-theory-row { grid-template-columns: 1fr; gap: .25rem; } .digital-theory-dialog { padding: 1rem; } .digital-theory-total .digital-copy-button { margin-left: 0; } }
 
 .digital-mask-output { display: inline-flex; align-items: center; gap: .45rem; }
 .digital-mask-block { display: inline-flex; align-items: center; gap: .32rem; }
@@ -387,6 +391,9 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 /* Совокупное угадывание в журнале: мягкая подсветка без изменения статуса прогноза. */
 tr.collective-hit { background: var(--tint-accent); }
 tr.collective-hit > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.journal-draw-filters { display: grid; gap: .55rem; margin: .8rem 0 1rem; }
+.journal-filter-group { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.journal-filter-group .chip:disabled { opacity: .35; cursor: not-allowed; }
 
 /* Бинарный анализ и обучение метамодели */
 .binary-analysis { margin-top: 1.4rem; border-top: 1px solid var(--line-soft); padding-top: 1rem; }
