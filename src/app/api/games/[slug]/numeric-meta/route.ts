@@ -4,6 +4,11 @@ import { runEngine } from '@/lib/python'
 import { isValidSlug } from '@/lib/paths'
 
 export const dynamic = 'force-dynamic'
+// Numeric replay can legitimately take several minutes on a large local archive.
+// Keep the route execution limit aligned with the Python child-process timeout.
+export const maxDuration = 600
+
+const NUMERIC_PREDICTION_TIMEOUT_MS = 600_000
 
 export async function GET(_req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
@@ -42,7 +47,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     const event = await runEngine([
       'numeric-predict', '--game', slug, '--draw-no', String(drawNo),
       '--predictions-json', JSON.stringify({ rows }),
-    ], 180_000)
+    ], NUMERIC_PREDICTION_TIMEOUT_MS)
     return NextResponse.json({ result: event.numeric_prediction ?? null })
   } catch (error) {
     return NextResponse.json({
