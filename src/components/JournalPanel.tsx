@@ -276,7 +276,6 @@ export function JournalPanel({ info }: { info: Info }) {
                   {mechanism === 'L' ? 'Лототрон' : 'ГСЧ'}
                 </button>
               })}
-              {mechanismOptions.length === 0 && <span className="muted small">нет данных</span>}
             </div>
             {(selectedTimes.length > 0 || selectedMechanisms.length > 0) && (
               <button type="button" className="link-btn" data-testid="journal-clear-draw-filters"
