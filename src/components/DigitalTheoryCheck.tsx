@@ -310,7 +310,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
           counts.set(number, (counts.get(number) ?? 0) + 1)
           return number
         }))
-        output.push({ short: row.short, title: row.title, slots })
+        output.push({ short: row.short, title: row.title, source: row.source, slots })
       }
       const unique = selectedByBlock.map((block) => [...new Set(block)].sort((a, b) => a - b))
       const repeated = unique.map((block, index) => block.filter((number) => (countsByBlock[index].get(number) ?? 0) > 1))
