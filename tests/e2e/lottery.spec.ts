@@ -308,7 +308,7 @@ test('журнал прогнозов: запись до тиража и све�
   const journalPayload = await (await request.get('/api/games/4x20/journal')).json() as { entries: Array<{ draw_no: number; draw_date?: string; mechanism?: 'L' | 'R' }> }
   const checkedDraw = journalPayload.entries.find((entry) => entry.draw_no === 13896 && entry.draw_date && entry.mechanism)
   expect(checkedDraw).toBeTruthy()
-  const drawTime = checkedDraw!.draw_date!.match(/(\\d{2}:\\d{2})/)?.[1]
+  const drawTime = checkedDraw!.draw_date!.match(/(\d{2}:\d{2})/)?.[1]
   expect(drawTime).toBeTruthy()
   const timeFilter = page.getByTestId(`journal-time-${drawTime!.replace(':', '-')}`)
   await timeFilter.click()
