@@ -91,11 +91,11 @@ export function JournalPanel({ info }: { info: Info }) {
   if (!data) return null
   const sourceEntries = data.entries.filter((e) => source === 'all' || e.source === source)
   const timeOptions = [...new Set(sourceEntries.map(drawTime).filter((value): value is string => Boolean(value)))].sort()
-  const mechanismOptions = (['L', 'R'] as const).filter((mechanism) => sourceEntries.some((entry) => entry.mechanism === mechanism))
-  const timeAvailable = (time: string) => selectedMechanisms.length === 0 || sourceEntries.some((entry) =>
-    drawTime(entry) === time && selectedMechanisms.includes(entry.mechanism as 'L' | 'R'))
-  const mechanismAvailable = (mechanism: 'L' | 'R') => selectedTimes.length === 0 || sourceEntries.some((entry) =>
-    selectedTimes.includes(drawTime(entry) ?? '') && entry.mechanism === mechanism)
+  const mechanismOptions = ['L', 'R'] as const
+  const timeAvailable = (time: string) => sourceEntries.some((entry) => drawTime(entry) === time &&
+    (selectedMechanisms.length === 0 || selectedMechanisms.includes(entry.mechanism as 'L' | 'R')))
+  const mechanismAvailable = (mechanism: 'L' | 'R') => sourceEntries.some((entry) => entry.mechanism === mechanism &&
+    (selectedTimes.length === 0 || selectedTimes.includes(drawTime(entry) ?? '')))
   const toggleTime = (time: string) => setSelectedTimes((current) => {
     const next = current.includes(time) ? current.filter((value) => value !== time) : [...current, time]
     if (next.length && selectedMechanisms.length && !sourceEntries.some((entry) =>
