@@ -296,7 +296,7 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
         const numbers = forecasts.get(row.source)
         if (!numbers) {
           missing.push(row.short + ' — ' + row.title)
-          output.push({ short: row.short, title: row.title, slots: row.masks.map((mask) => mask.split('').map(() => null)), missing: true })
+          output.push({ short: row.short, title: row.title, source: row.source, slots: row.masks.map((mask) => mask.split('').map(() => null)), missing: true })
           continue
         }
         if (numbers.length !== 2 || !Array.isArray(numbers[0]) || !Array.isArray(numbers[1]) || numbers[0].length !== row.masks[0].length || numbers[1].length !== row.masks[1].length) {
