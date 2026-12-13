@@ -108,6 +108,8 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   const [numericError, setNumericError] = useState('')
   const [numericBusy, setNumericBusy] = useState(false)
   const [numericDiagnosticsBusy, setNumericDiagnosticsBusy] = useState(false)
+  const [copiedKey, setCopiedKey] = useState('')
+  const [copyError, setCopyError] = useState('')
   const numericJob = useJob('numeric_train', slug, (job) => {
     if (job.status === 'done') setNumericError('')
     else if (job.status === 'error') setNumericError(job.error ?? 'Обучение числового ИИ завершилось с ошибкой.')
@@ -118,6 +120,18 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
   })
 
 
+
+  async function copyPrediction(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedKey(key)
+      setCopyError('')
+    } catch {
+      setCopyError('Не удалось скопировать: разрешите доступ к буферу обмена в браузере.')
+    }
+  }
+
+  const formatBlocks = (blocks: number[][]) => blocks.map((block) => block.join(',')).join('|') + '|'
 
   async function trainNumeric() {
     setNumericError('')
@@ -351,6 +365,11 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
                       </span>
                     ))}
                   </span>
+                  {!row.missing && <button type="button" className="btn btn-ghost digital-copy-button"
+                    data-testid={`digital-copy-${METHODS[row.short]?.source ?? row.short}`}
+                    onClick={() => void copyPrediction(row.slots.map((block) => block.filter((number): number is number => number !== null).join(',')).join('|') + '|', `row-${row.source}`)}>
+                    {copiedKey === `row-${row.source}` ? 'Скопировано' : 'Копировать'}
+                  </button>}
                 </div>
               ))}
             </div>
@@ -358,9 +377,14 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <h3>Объединённый результат</h3>
             <p className="muted small">Повторяющиеся числа показаны один раз и выделены обводкой.</p>
             <div className="digital-theory-total">
-              <b>Прогноз после обработки:</b>
+              <b>Объединённый прогноз после обработки:</b>
               <BlockBalls blocks={result.blocks} highlighted={result.repeated} tone="plain" size="md" />
+              <button type="button" className="btn btn-ghost digital-copy-button" data-testid="digital-copy-combined"
+                onClick={() => void copyPrediction(formatBlocks(result.blocks), 'combined')}>
+                {copiedKey === 'combined' ? 'Скопировано' : 'Копировать'}
+              </button>
             </div>
+            {copyError && <p className="error" role="alert">{copyError}</p>}
           </section>
         )}
         <section className="binary-analysis" data-testid="binary-analysis">
@@ -563,7 +587,14 @@ export function DigitalTheoryCheck({ slug }: { slug: string }) {
             <div className="binary-forecast-results" data-testid="numeric-meta-results">
               <h4>Числовой прогноз на тираж №{numericPrediction.draw_no}</h4>
               <p className="muted small">Установка {numericPrediction.installation}; модель обучена до №{numericPrediction.trained_through ?? '—'}.</p>
-              <BlockBalls blocks={numericPrediction.blocks} tone="plain" size="md" />
+              <div className="numeric-prediction-output">
+                <BlockBalls blocks={numericPrediction.blocks} tone="plain" size="md" />
+                <button type="button" className="btn btn-ghost digital-copy-button" data-testid="numeric-prediction-copy"
+                  onClick={() => void copyPrediction(formatBlocks(numericPrediction.blocks), 'numeric')}>
+                  {copiedKey === 'numeric' ? 'Скопировано' : 'Копировать'}
+                </button>
+              </div>
+              {copyError && <p className="error" role="alert">{copyError}</p>}
               <details>
                 <summary className="muted small">Числовые прогнозы пяти гипотез</summary>
                 {Object.entries(numericPrediction.hypothesis_predictions).map(([key, blocks]) => (
