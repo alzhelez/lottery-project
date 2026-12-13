@@ -137,6 +137,12 @@ test('анализ: тесты случайности и сравнение ме
   await expect(theory.locator('.digital-theory-total .ball')).toHaveCount(uniqueByBlock.reduce((sum, values) => sum + values.length, 0))
   await expect(theory.locator('.digital-mask-empty')).toHaveCount(12)
   await expect(theory.locator('.digital-theory-total [data-repeat]')).toHaveCount(repeatedByBlock.reduce((sum, values) => sum + values.length, 0))
+  await expect(theory.getByTestId('digital-copy-final')).toBeVisible()
+  await expect(theory.getByTestId('digital-copy-combined')).toBeVisible()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await theory.getByTestId('digital-copy-final').click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied).toBe(`${pickedByBlock[0][0]}|${pickedByBlock[1][0]}|`)
   const digitalExport = await page.request.get('/api/games/4x20/digital?draws=1')
   expect(digitalExport.ok()).toBeTruthy()
   expect(await digitalExport.text()).toContain('за последний тираж')
@@ -299,6 +305,22 @@ test('журнал прогнозов: запись до тиража и све�
   await page.getByTestId('tab-journal').click()
   await expect(entries).toContainText('сверен')
   await expect(entries).not.toContainText('ждёт тиража')
+  const journalPayload = await (await request.get('/api/games/4x20/journal')).json() as { entries: Array<{ draw_no: number; draw_date?: string; mechanism?: 'L' | 'R'; status?: string; actual?: number[][]; numbers?: number[][] }> }
+  const checkedDraw = journalPayload.entries.find((entry) => entry.draw_no === 13896 && entry.draw_date && entry.mechanism)
+  expect(checkedDraw).toBeTruthy()
+  const drawTime = checkedDraw!.draw_date!.match(/(\d{2}:\d{2})/)?.[1]
+  expect(drawTime).toBeTruthy()
+  const checkedEntries = journalPayload.entries.filter((entry) => entry.draw_no === 13896 && entry.status === 'checked')
+  const actual = checkedEntries.find((entry) => entry.actual)?.actual ?? []
+  const missedCount = actual.reduce((count, block, index) => count + block.filter((number) =>
+    !checkedEntries.some((entry) => entry.numbers?.[index]?.includes(number))).length, 0)
+  await expect(page.getByTestId('journal-draw').filter({ hasText: '№13896' }).locator('.journal-actual [data-missed]')).toHaveCount(missedCount)
+  const timeFilter = page.getByTestId(`journal-time-${drawTime!.replace(':', '-')}`)
+  await timeFilter.click()
+  await expect(timeFilter).toHaveAttribute('aria-pressed', 'true')
+  const unavailableMechanism = checkedDraw!.mechanism === 'L' ? 'R' : 'L'
+  await expect(page.getByTestId(`journal-mechanism-${unavailableMechanism}`)).toBeDisabled()
+  await page.getByTestId('journal-clear-draw-filters').click()
   await page.getByTestId('journal-draw').click()
   await expect(page.getByTestId('journal-source-row').filter({ hasText: 'сверен' })).toHaveCount(11)
   const summary = page.getByTestId('journal-summary')

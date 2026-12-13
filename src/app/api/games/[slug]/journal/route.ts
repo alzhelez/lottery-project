@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import path from 'node:path'
-import { readJournal, readJournalFile } from '@/lib/games'
+import { readJournal, readJournalFile, readJson } from '@/lib/games'
 import { type JournalEntry as Entry, summarize } from '@/lib/journalStats'
 import { dataDir, isValidSlug } from '@/lib/paths'
 import { analysisDays, drawList, historyEntries } from '@/lib/predictions'
@@ -29,7 +29,25 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   retro.push(...(historyEntries(slug, fromNo, have) as unknown as Array<Entry & { retro: boolean }>))
   const order = (a: Entry, b: Entry) => b.draw_no - a.draw_no || b.made_at.localeCompare(a.made_at)
   const entries = real.sort(order)
-  const all = [...real, ...retro].sort(order)
+  const rules = readJson<{ schedule?: { times?: Record<string, 'L' | 'R'>; lototron?: boolean; rng?: boolean } }>(
+    path.join(dataDir(), 'rules', `${slug}.json`),
+  )
+  const mechanismFor = (drawDate?: string): 'L' | 'R' | null => {
+    const hhmm = drawDate?.match(/(\d{2}:\d{2})/)?.[1]
+    if (!hhmm) return rules?.schedule?.lototron !== rules?.schedule?.rng
+      ? (rules?.schedule?.lototron ? 'L' : 'R') : null
+    const scheduled = rules?.schedule?.times?.[hhmm]
+    if (scheduled) return scheduled
+    if (rules?.schedule?.lototron && rules?.schedule?.rng) {
+      return hhmm.endsWith(':00') ? 'L' : hhmm.slice(-2) !== '30' ? 'R' : null
+    }
+    if (rules?.schedule?.lototron !== rules?.schedule?.rng) return rules?.schedule?.lototron ? 'L' : 'R'
+    return null
+  }
+  const all = [...real, ...retro].map((entry) => {
+    const row = entry as Entry & { draw_date?: string; mechanism?: 'L' | 'R' | null }
+    return { ...row, mechanism: row.mechanism ?? mechanismFor(row.draw_date) }
+  }).sort(order)
   // отдельно для тиражей на лототроне и ГСЧ (если в журнале есть оба)
   const byMechanism = (['L', 'R'] as const)
     .map((m) => ({ mechanism: m, title: m === 'L' ? 'Лототрон' : 'ГСЧ', summary: summarize(entries.filter((e) => e.mechanism === m)) }))
