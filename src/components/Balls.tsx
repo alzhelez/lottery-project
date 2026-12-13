@@ -10,7 +10,7 @@ interface Props {
 }
 
 /** Числа в виде лотерейных шаров. Совпавшие с тиражом — зелёные. */
-export function Balls({ numbers, hits, marked, highlighted, tone = 'predict', size = 'md', label }: Props) {
+export function Balls({ numbers, hits, marked, highlighted, missed, tone = 'predict', size = 'md', label }: Props) {
   const hitSet = new Set(hits ?? [])
   const markSet = new Set(marked ?? [])
   const highlightSet = new Set(highlighted ?? [])
