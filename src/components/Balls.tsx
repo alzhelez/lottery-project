@@ -26,7 +26,7 @@ export function Balls({ numbers, hits, marked, highlighted, missed, tone = 'pred
 }
 
 /** Несколько полей тиража подряд с разделителем. */
-export function BlockBalls({ blocks, actual, marked, highlighted, tone, size }: {
+export function BlockBalls({ blocks, actual, marked, highlighted, missed, tone, size }: {
   blocks: number[][]
   actual?: number[][]
   marked?: number[][]
