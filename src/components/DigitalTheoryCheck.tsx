@@ -12,7 +12,7 @@ interface NextPayload {
   least?: { numbers?: number[][] | null } | null
 }
 interface ParsedRow { short: string; title: string; source: string; masks: string[] }
-interface ResultRow { short: string; title: string; slots: Array<Array<number | null>>; missing?: boolean }
+interface ResultRow { short: string; title: string; source: string; slots: Array<Array<number | null>>; missing?: boolean }
 interface TheoryResult { drawNo: number | null; rows: ResultRow[]; blocks: number[][]; repeated: number[][]; missing: string[] }
 interface BinaryPrediction {
   draw_no: number
