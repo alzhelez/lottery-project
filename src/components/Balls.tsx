@@ -19,7 +19,7 @@ export function Balls({ numbers, hits, marked, highlighted, missed, tone = 'pred
     <span className={`balls balls-${size}`} aria-label={label ?? numbers.join(', ')}>
       {numbers.map((n, i) => (
         <span key={`${n}-${i}`} className={`ball ball-${missedSet.has(n) ? 'missed' : hitSet.has(n) ? 'hit' : tone}${markSet.has(n) ? ' ball-common' : ''}${highlightSet.has(n) ? ' ball-repeat' : ''}`}
-          {...(markSet.has(n) ? { 'data-common': '1', title: 'это число есть в прогнозе каждого метода' } : highlightSet.has(n) ? { 'data-repeat': '1', title: 'число выбрано несколькими строками цифровой теории' } : {})}>{n}</span>
+          {...(missedSet.has(n) ? { 'data-missed': '1', title: 'число не угадано ни одним методом' } : markSet.has(n) ? { 'data-common': '1', title: 'это число есть в прогнозе каждого метода' } : highlightSet.has(n) ? { 'data-repeat': '1', title: 'число выбрано несколькими строками цифровой теории' } : {})}>{n}</span>
       ))}
     </span>
   )
