@@ -26,7 +26,7 @@ function dur(sec?: number): string {
   return h ? `${h} ч ${m} мин` : `${m} мин`
 }
 
-/** «Всеобъемлющий режим Бога»: все игры по очереди, проверка экспертов на каждом тираже с 1000-го. */
+/** «Всеобъемлющий переобучаемый режим»: все игры по очереди, проверка экспертов на каждом тираже с 1000-го. */
 export function GodModeAll() {
   const [data, setData] = useState<{ state: State | null; running: boolean } | null>(null)
   const [showSkipped, setShowSkipped] = useState(false)
@@ -51,18 +51,18 @@ export function GodModeAll() {
   const live = job.job?.progress && job.job.progress.game === st?.current ? job.job.progress : cur?.progress
 
   async function start(resume: boolean) {
-    if (!resume && !window.confirm('Запустить всеобъемлющий режим Бога заново? Проход по всем играм займёт от нескольких часов до суток; прошлые итоги прохода будут заменены.')) return
+    if (!resume && !window.confirm('Запустить всеобъемлющий переобучаемый режим заново? Проход по всем играм займёт от нескольких часов до суток; прошлые итоги прохода будут заменены.')) return
     await job.start({ resume })
     setTimeout(load, 1500)
   }
 
   return (
     <section className="god-all" data-testid="godmode-all">
-      <h2>Всеобъемлющий режим Бога</h2>
+      <h2>Всеобъемлющий переобучаемый режим</h2>
       <p className="note">
         Все игры по очереди, от коротких архивов к длинным. В каждой эксперты проверяются на каждом тираже начиная
         с 1000-го и до последнего — каждый тираж только по предыдущим, без ограничения длины истории. До 8 часов на
-        игру; весь проход — от нескольких часов до суток. Пока он идёт, автозапуск не запускает свой режим Бога, а
+        игру; весь проход — от нескольких часов до суток. Пока он идёт, автозапуск не запускает свой переобучаемый режим, а
         прогноз «Б» в журнал пишет этот проход. Остановленный проход можно продолжить: готовые игры не пересчитываются.
       </p>
       <div className="run-bar">
@@ -74,7 +74,7 @@ export function GodModeAll() {
             </>
           ) : (
             <button className="btn" onClick={() => start(false)} data-testid="godmode-all-start">
-              {st ? 'Запустить заново' : 'Всеобъемлющий режим Бога'}
+              {st ? 'Запустить заново' : 'Всеобъемлющий переобучаемый режим'}
             </button>
           )
         )}

@@ -28,7 +28,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const fromNo = Math.min(retroSince, drawList(slug).find((d) => d.time >= sinceTime)?.no ?? Infinity)
   retro.push(...(historyEntries(slug, fromNo, have) as unknown as Array<Entry & { retro: boolean }>))
   const order = (a: Entry, b: Entry) => b.draw_no - a.draw_no || b.made_at.localeCompare(a.made_at)
-  const entries = real.sort(order)
   const rules = readJson<{ schedule?: { times?: Record<string, 'L' | 'R'>; lototron?: boolean; rng?: boolean } }>(
     path.join(dataDir(), 'rules', `${slug}.json`),
   )
@@ -44,10 +43,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     if (rules?.schedule?.lototron !== rules?.schedule?.rng) return rules?.schedule?.lototron ? 'L' : 'R'
     return null
   }
-  const all = [...real, ...retro].map((entry) => {
+  const enrich = (entry: Entry) => {
     const row = entry as Entry & { draw_date?: string; mechanism?: 'L' | 'R' | null }
     return { ...row, mechanism: row.mechanism ?? mechanismFor(row.draw_date) }
-  }).sort(order)
+  }
+  const entries = real.map(enrich).sort(order)
+  const all = [...entries, ...retro.map(enrich)].sort(order)
   // отдельно для тиражей на лототроне и ГСЧ (если в журнале есть оба)
   const byMechanism = (['L', 'R'] as const)
     .map((m) => ({ mechanism: m, title: m === 'L' ? 'Лототрон' : 'ГСЧ', summary: summarize(entries.filter((e) => e.mechanism === m)) }))

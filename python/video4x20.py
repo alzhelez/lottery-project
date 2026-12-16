@@ -26,7 +26,10 @@ def batch(root, folder, cfg, limit, retry):
     import cv2
     from lottery.video_capture import process
 
-    if not shutil.which("ffmpeg") or not shutil.which(cfg["tesseract"]):
+    cv2.setNumThreads(1)
+    if not shutil.which("ffmpeg") or (
+        not cfg.get("studio") and not shutil.which(cfg["tesseract"])
+    ):
         raise SystemExit("Check ffmpeg and tesseract paths")
     if folder.resolve() in (root.resolve(), (root / "clips").resolve()):
         raise SystemExit("Keep originals separate from output")
@@ -48,7 +51,7 @@ def batch(root, folder, cfg, limit, retry):
         rec = root / "records" / f"{no}.json"
         clip = root / "clips" / f"{no}.mp4"
         stat = path.stat()
-        key = [str(path.resolve()), stat.st_size, stat.st_mtime_ns, cfg]
+        key = [str(path.resolve()), stat.st_size, stat.st_mtime_ns, cfg, "game-v2"]
         if rec.exists():
             old = read(rec)
             if old.get("key") == key:
@@ -153,6 +156,10 @@ def main():
     root = args.work
     root.mkdir(exist_ok=True, parents=True)
     cfg = root / "layout.json"
+    if args.action in ("scan", "watch") and not cfg.exists():
+        from lottery.studio import PROFILE
+
+        save(cfg, PROFILE)
     if args.action == "audit":
         from lottery.video_audit import audit
 

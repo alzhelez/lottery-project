@@ -54,6 +54,7 @@ def walk_forward_test_model(game_slug, model, train_size=1000, test_size=100):
     random_matches = 0  # Совпадения для случайного выбора
 
     # Walk-forward
+    successful = 0
     for i in range(test_size):
         # Текущая позиция
         train_end = train_size + i
@@ -88,6 +89,7 @@ def walk_forward_test_model(game_slug, model, train_size=1000, test_size=100):
             random_pred = set(random.sample(range(N), k))
             random_match = len(random_pred & actual)
             random_matches += random_match
+            successful += 1
 
         except Exception as e:
             print(f"⚠️ Ошибка на итерации {i}: {e}")
@@ -95,6 +97,7 @@ def walk_forward_test_model(game_slug, model, train_size=1000, test_size=100):
             traceback.print_exc()
             continue
 
+    test_size = successful
     if test_size > 0:
         avg_matches = total_matches / test_size
         avg_random = random_matches / test_size
@@ -122,7 +125,7 @@ def walk_forward_test_model(game_slug, model, train_size=1000, test_size=100):
         print(f"\n💡 ВЫВОД: {verdict}")
 
         return {
-            "model": model_name,
+            "model": model.title,
             "game": game_slug,
             "tests": test_size,
             "avg_matches": avg_matches,
@@ -142,20 +145,14 @@ def main():
     print("\nОЖИДАЕМЫЙ РЕЗУЛЬТАТ: Методы НЕ должны улучшать точность в честной лотерее!")
     print("Если метод показывает >5% улучшение - это либо шум, либо баг!")
 
-    # Список тестов: (игра, модель, название, train_size, test_size)
-    tests = [
-        ("6x45", models.hot, "Hot Numbers", 500, 50),
-        ("6x45", models.cold, "Cold Numbers", 500, 50),
-        ("6x45", models.recent_repeat, "Recent Repeat", 500, 50),
-        ("5x36plus", models.hot, "Hot Numbers", 1000, 100),
-        ("rapido2", models.hot, "Hot Numbers", 500, 50),
-        ("keno2", models.hot, "Hot Numbers", 1000, 100),
-    ]
-
+    available = {m.key: m for m in models.standard_models()}
+    tests = [("6x45", "hot_all", 500), ("6x45", "cold_all", 500),
+             ("6x45", "repeat", 500), ("5x36plus", "hot_all", 1000),
+             ("rapido2", "hot_all", 500), ("keno2", "hot_all", 1000)]
     results = []
-    for game_slug, model_fn, model_name, train, test in tests:
+    for game_slug, model_name, train in tests:
         try:
-            result = walk_forward_test_model(game_slug, model_fn, model_name, train, test)
+            result = walk_forward_test_model(game_slug, available[model_name], train, 100 if train == 1000 else 50)
             if result:
                 results.append(result)
         except Exception as e:

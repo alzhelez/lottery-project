@@ -68,7 +68,7 @@ export function latestJob(kind: JobKind, game: string | null): Job | undefined {
 }
 
 // ── Процессы, запущенные вне приложения ─────────────────────────────────────
-// Режим Бога и автозапуск пишут lock-файл с PID (и файл прогресса), поэтому их видно,
+// Переобучаемый режим и автозапуск пишут lock-файл с PID (и файл прогресса), поэтому их видно,
 // даже если они запущены из консоли, Планировщиком или до перезапуска сервера.
 
 function lockFile(kind: JobKind, game: string | null): string | null {
@@ -99,7 +99,7 @@ export function externalJob(kind: JobKind, game: string | null): Job | undefined
   if (!file) return undefined
   const lock = readJsonFile(file)
   if (!lock || !pidAlive(Number(lock.pid))) return undefined
-  // PID мог достаться другому процессу: lock режима Бога старше бюджета + часа — устарел
+  // PID мог достаться другому процессу: lock переобучаемого режима старше бюджета + часа — устарел
   const started = Date.parse(lock.started_at)
   if (kind === 'godmode' && started && Date.now() - started > (Number(lock.budget) || 480) * 60_000 + 3_600_000) return undefined
   if ([...reg.procs.values()].some((p) => p.pid === Number(lock.pid))) return undefined
@@ -200,7 +200,7 @@ function handleEvent(job: Job, ev: Record<string, unknown>) {
 export function startJob(kind: JobKind, game: string | null, params: Record<string, unknown> = {}): Job {
   const running = latestJob(kind, game)
   if (running && running.status === 'running') return running
-  // одновременно может идти только один процесс, который пишет состояние режима Бога
+  // одновременно может идти только один процесс, который пишет состояние переобучаемого режима
   if (kind === 'godmode' && game && externalJob(kind, game)) return externalJob(kind, game)!
 
   const job: Job = {

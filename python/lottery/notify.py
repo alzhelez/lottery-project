@@ -258,7 +258,7 @@ SHORT = {"analysis_best": "Л", "analysis_consensus": "К", "chaos": "Х", "godm
 
 
 LEGEND = ("Ф — финальное предсказание (К и Б с весами по доверию, без Н), "
-          "К — консенсус методов, Б — режим Бога, "
+          "К — консенсус методов, Б — переобучаемый режим, "
           "Н — наименее вероятные (их лучше не брать); "
           "с цифрой 2 — вторая версия тех же методов: веса моделей по результату на последних тиражах")
 ORDER = ("final", "analysis_consensus", "godmode", "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2")
@@ -388,17 +388,17 @@ def _same_numbers(a, b) -> bool:
 
 
 def godmode_message(title: str, res: dict) -> str:
-    return (f"<b>{esc(title)}</b> — режим Бога: {esc(res['stage'].lower())}\n"
+    return (f"<b>{esc(title)}</b> — переобучаемый режим: {esc(res['stage'].lower())}\n"
             f"{esc(res['verdict'])}\n"
             f"Прогноз на тираж №{res['next']['no']}: <code>{esc(fmt_blocks(res['next']['numbers']))}</code>")
 
 
 def godmode_all_message(state: dict) -> str:
-    """Итог всеобъемлющего режима Бога: по игре — среднее угаданное на проверочной половине
+    """Итог всеобъемлющего переобучаемого режима: по игре — среднее угаданное на проверочной половине
     против случайного выбора и p."""
     games = [state["games"][s] for s in state.get("order", [])]
     done = [g for g in games if g["status"] == "done"]
-    lines = [f"<b>Всеобъемлющий режим Бога</b> — готово: {len(done)} из {len(games)} игр, проверка с "
+    lines = [f"<b>Всеобъемлющий переобучаемый режим</b> — готово: {len(done)} из {len(games)} игр, проверка с "
              f"{state.get('from', 1000)}-го тиража"]
     for g in games:
         if g["status"] == "done":

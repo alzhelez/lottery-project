@@ -50,9 +50,9 @@ interface Summary {
 const SHORT: Record<string, string> = { analysis_best: 'Л', analysis_consensus: 'К', chaos: 'Х', godmode: 'Б', experiment: 'Э', golden: 'З', least: 'Н', final: 'Ф',
   final_v2: 'Ф2', consensus_v2: 'К2', godmode_v2: 'Б2', least_v2: 'Н2' }
 const SOURCE_TITLE: Record<string, string> = {
-  analysis_best: 'лучший метод', analysis_consensus: 'консенсус', chaos: 'порядок из хаоса', godmode: 'режим Бога',
+  analysis_best: 'лучший метод', analysis_consensus: 'консенсус', chaos: 'порядок из хаоса', godmode: 'переобучаемый режим',
   experiment: 'эксперимент «эхо ±3»', golden: 'золотая середина', final: 'финальное предсказание', least: 'наименее вероятные',
-  final_v2: 'финальное предсказание v2', consensus_v2: 'консенсус v2', godmode_v2: 'режим Бога v2', least_v2: 'наименее вероятные v2',
+  final_v2: 'финальное предсказание v2', consensus_v2: 'консенсус v2', godmode_v2: 'переобучаемый режим v2', least_v2: 'наименее вероятные v2',
 }
 const ORDER = ['final', 'chaos', 'analysis_best', 'analysis_consensus', 'godmode', 'experiment', 'golden', 'least',
   'final_v2', 'consensus_v2', 'godmode_v2', 'least_v2']
@@ -155,7 +155,7 @@ export function JournalPanel({ info }: { info: Info }) {
   return (
     <section className="panel" data-testid="journal">
       <p>
-        Каждый прогноз на следующий тираж (анализ и режим Бога) записывается сюда до тиража, а после загрузки
+        Каждый прогноз на следующий тираж (анализ и переобучаемый режим) записывается сюда до тиража, а после загрузки
         новых тиражей сверяется с результатом. Это проверка без подгонки: модель не видела тиража, на котором
         её оценивают. Прогнозы, сделанные по устаревшим данным уже после тиража, помечаются «после тиража»
         и в итог не входят.
@@ -181,7 +181,7 @@ export function JournalPanel({ info }: { info: Info }) {
       </div>
 
       {data.entries.length === 0 ? (
-        <p className="empty">Журнал пуст. Запустите анализ или режим Бога — прогноз на тираж №{info.nextNo} попадёт сюда.</p>
+        <p className="empty">Журнал пуст. Запустите анализ или переобучаемый режим — прогноз на тираж №{info.nextNo} попадёт сюда.</p>
       ) : (
         <>
           <div className="table-wrap">

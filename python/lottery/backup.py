@@ -18,6 +18,7 @@ backup/lottery-backup-ГГГГ-ММ-ДД.zip — папка рядом с data (
 """
 from __future__ import annotations
 
+import tempfile
 import os
 import re
 import shutil
@@ -30,8 +31,8 @@ from .games import _registry, data_dir
 KEEP = 30
 DAILY_RE = re.compile(r"^lottery-backup-(\d{4}-\d{2}-\d{2})\.zip$")
 PARTS = ("journal", "my_tickets")          # что входит в архив: папки внутри data
-FILES = ("nextdraw_history.json", "telegram_settings.json")     # и отдельные файлы из data
-MEMBER_RE = re.compile(r"^((journal|my_tickets)/[a-z0-9_-]+\.json|nextdraw_history\.json|telegram_settings\.json)$")
+FILES = ("game_resets.json", "nextdraw_history.json", "telegram_settings.json")     # и отдельные файлы из data
+MEMBER_RE = re.compile(r"^(game_resets\.json|results/[a-z0-9_-]+/(?:binary_meta|numeric_meta|numeric_meta_replay_checkpoint(?:_calibration|_chunks/chunk-[0-9]+-[0-9]+)?)\.json|(journal|my_tickets)/[a-z0-9_-]+\.json|nextdraw_history\.json|telegram_settings\.json)$")
 
 
 def backup_dir() -> Path:
@@ -50,20 +51,46 @@ def _files(slugs: set[str] | None = None) -> list[tuple[Path, str]]:
                 out.append((p, f"{part}/{p.name}"))
     if slugs is None:                       # общие файлы — только в полную копию, не в архив убранной игры
         out += [(data_dir() / name, name) for name in FILES if (data_dir() / name).exists()]
+        results = data_dir() / "results"
+        for pattern in ("*/binary_meta.json", "*/numeric_meta*.json",
+                        "*/numeric_meta_replay_checkpoint_chunks/chunk-*.json"):
+            for p in sorted(results.glob(pattern)):
+                name = p.relative_to(data_dir()).as_posix()
+                if MEMBER_RE.fullmatch(name):
+                    out.append((p, name))
     return out
+
+
+def _check(z, required):
+    names = z.namelist()
+    missing = set(required).difference(names)
+    if missing or len(names) != len(set(names)):
+        raise ValueError(f"Неполная копия или повтор файлов: {sorted(missing)}")
+    bad = z.testzip()
+    if bad:
+        raise ValueError(f"Ошибка CRC: {bad}")
+    import json
+    for name in names:
+        if name.endswith("/numeric_meta_replay_checkpoint.json") and MEMBER_RE.fullmatch(name):
+            for chunk in json.loads(z.read(name)).get("chunks", []):
+                if not re.fullmatch(r"chunk-[0-9]+-[0-9]+\.json", chunk) or name[:-5]+"_chunks/"+chunk not in names:
+                    raise ValueError(f"Не найден фрагмент модели {chunk}")
 
 
 def _write_zip(target: Path, files: list[tuple[Path, str]]) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for p, arc in files:
-            try:
-                z.write(p, arc)
-            except OSError:
-                continue      # файл заняли или удалили во время копирования — остальные важнее
     from .fsutil import replace_with_retry
-    replace_with_retry(tmp, target)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
+        tmp = Path(handle.name)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            for p, arc in files:
+                z.write(p, arc)
+        with zipfile.ZipFile(tmp) as z:
+            _check(z, [name for _, name in files])
+        replace_with_retry(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
     return target
 
 
@@ -104,8 +131,16 @@ def daily(now: datetime | None = None) -> dict | None:
     """Архив за сегодня, если его ещё нет. None — сегодняшний уже есть или копировать нечего."""
     now = now or datetime.now()
     target = backup_dir() / f"lottery-backup-{now:%Y-%m-%d}.zip"
-    if target.exists() or not _files():
+    files = _files()
+    if not files:
         return None
+    if target.exists():
+        try:
+            with zipfile.ZipFile(target) as z:
+                _check(z, [name for _, name in files if "_chunks/" not in name])
+            return None
+        except (OSError, ValueError, zipfile.BadZipFile):
+            pass
     path = make(now=now)
     return {"path": str(path), "bytes": path.stat().st_size, "removed": rotate()}
 
@@ -128,8 +163,9 @@ def restore(name: str) -> dict:
     before = make(name=f"before-restore-{datetime.now():%Y-%m-%d-%H%M%S}.zip")
     restored = []
     with zipfile.ZipFile(src) as z:
+        _check(z, ())
         for m in z.namelist():
-            if not MEMBER_RE.match(m):
+            if not MEMBER_RE.fullmatch(m):
                 continue        # только файлы из списка, без путей вида ../
             target = data_dir() / m
             target.parent.mkdir(parents=True, exist_ok=True)

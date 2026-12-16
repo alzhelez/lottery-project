@@ -10,7 +10,7 @@ function readJson(file: string): Record<string, any> | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf-8')) } catch { return null }
 }
 
-/** Всеобъемлющий режим Бога: состояние прохода (data/results/godmode_all.json) и идёт ли он. */
+/** Всеобъемлющий переобучаемый режим: состояние прохода (data/results/godmode_all.json) и идёт ли он. */
 export async function GET() {
   const state = readJson(resultsFile(null, 'godmode_all.json'))
   const lock = readJson(path.join(dataDir(), 'godmode_all.lock'))

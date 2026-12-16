@@ -1,5 +1,5 @@
 """Наименее вероятные числа: анти-методы находят числа, которые выпадают реже, и не находят их
-у честных тиражей; журнал засчитывает их в обратную сторону; всеобъемлющий режим Бога."""
+у честных тиражей; журнал засчитывает их в обратную сторону; всеобъемлющий переобучаемый режим."""
 import json
 import subprocess
 import sys
@@ -96,7 +96,7 @@ def test_analysis_records_least_sorted(data_dir, monkeypatch):
     assert entry["source_title"] == "Наименее вероятные"
 
 
-# ── всеобъемлющий режим Бога ─────────────────────────────────────────────────
+# ── всеобъемлющий переобучаемый режим ─────────────────────────────────────────────────
 
 def _fast_godmode(monkeypatch):
     import lottery.godmode as gm
@@ -157,7 +157,7 @@ def test_manual_godmode_refuses_while_game_is_busy(data_dir):
         folder.mkdir(parents=True)
         (folder / "godmode.lock").write_text(json.dumps({"pid": sleeper.pid, "comprehensive": True}), encoding="utf-8")
         rc, ev = run(["godmode", "--game", "5x36", "--budget", "1"], data_dir)
-        assert rc == 2 and "всеобъемлющий режим Бога" in ev[-1]["message"]
+        assert rc == 2 and "всеобъемлющий переобучаемый режим" in ev[-1]["message"]
         (data_dir / "godmode_all.lock").write_text(json.dumps({"pid": sleeper.pid}), encoding="utf-8")
         rc, ev = run(["godmode-all"], data_dir)
         assert rc == 2 and "уже идёт" in ev[-1]["message"]

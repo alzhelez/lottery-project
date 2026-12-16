@@ -47,7 +47,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const lastNo = info.last?.no ?? 0
 
   // тираж — тот, на который записано больше всего источников (при равенстве — ближайший):
-  // прогноз пишется на все тиражи до следующего цикла, а режим Бога у быстрых игр может начинать
+  // прогноз пишется на все тиражи до следующего цикла, а переобучаемый режим у быстрых игр может начинать
   // с более позднего тиража
   const pending = entries.filter((e) => e.status === 'pending' && e.draw_no > lastNo)
   const bySources = new Map<number, Set<string>>()
@@ -83,15 +83,31 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     return { source, title: SOURCES[source], detail, numbers, made_at: e?.made_at ?? null, record: record[source] ?? null,
       rarity: e ? rated[source] ?? null : null }
   }
-  const sources = ORDER.map((s) => row(s, true)).filter((s) => s.numbers)
-  const archive = ARCHIVE.map((s) => row(s, false)).filter((s) => s.numbers)
-  const v2 = V2.map((s) => row(s, false)).filter((s) => s.numbers)
+  // Keep each method's original number order for positional digital masks.
+  const seen = new Map<string, { aliases: {source: string; title: string}[] }>()
+  const group = (item: ReturnType<typeof row>) => {
+    const aliases: {source: string; title: string}[] = []
+    const result = { ...item, aliases, duplicate: false }
+    if (slug === '4x20' && item.numbers) {
+      const key = JSON.stringify((item.numbers as number[][]).map(b => [...b].sort((a,b) => a-b)))
+      const first = seen.get(key)
+      if (first) {
+        first.aliases.push({ source: item.source, title: item.title })
+        result.duplicate = true
+      } else seen.set(key, result)
+    }
+    return result
+  }
+  const clock = date?.match(/(\d{2}:\d{2})/)?.[1]
+  const mechanism = (ev.target?.no === drawNo ? ev.target?.mechanism : null) ?? (clock ? rules?.schedule?.times?.[clock] ?? (['10:00','12:00','14:00','16:00','18:00','22:00'].includes(clock) ? 'L' : null) : null)
+  const sources = ORDER.map((s) => row(s, true)).filter((s) => s.numbers).map(group)
+  const v2 = V2.filter(s => !(slug === '4x20' && mechanism === 'L' && s === 'least_v2')).map((s) => row(s, false)).filter((s) => s.numbers).map(group)
   // «Ф» строится из остальных методов: пока сам метод один, «общими» оказались бы все его числа
   const common = sources.filter((s) => s.source !== 'final').length >= 2
     ? commonNumbers(sources.map((s) => s.numbers as number[][])) : []
 
   const le = latest('least')
-  const least = ev.least?.status === 'ok' || le ? {
+  let least = ev.least?.status === 'ok' || le ? {
     numbers: le?.numbers ?? (ev.target?.no === drawNo ? ev.least?.next_prediction?.numbers : null) ?? null,
     model: le?.detail ?? ev.least?.next_prediction?.model ?? '',
     consensus: ev.target?.no === drawNo ? ev.least?.next_consensus ?? null : null,
@@ -99,8 +115,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     record: record.least ?? null,
   } : null
 
+  if (slug === '4x20' && least?.numbers && seen.has(JSON.stringify((least.numbers as number[][]).map(b => [...b].sort((a,b) => a-b))))) least = null
+  const archive = ARCHIVE.map((s) => row(s, false)).filter((s) => s.numbers).map(group)
   return NextResponse.json({
-    draw_no: drawNo, date, how: ev.target?.no === drawNo ? ev.target?.how ?? null : null,
+    draw_no: drawNo, date, mechanism, how: ev.target?.no === drawNo ? ev.target?.how ?? null : null,
     last_no: lastNo, active: info.activity.active, analysis_at: analysis?.generated_at ?? null,
     super_prize: nd?.number === drawNo ? nd?.super_prize ?? null : null,
     money: money && money.number === drawNo ? {

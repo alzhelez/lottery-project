@@ -55,7 +55,7 @@ def test_rarity_flags_popular_prediction_and_offers_rare_combination(monkeypatch
     data, now = _fast_game()
     monkeypatch.setattr(lp, "game_activity", lambda d: {"active": True})
     monkeypatch.setattr(lp, "FORECAST_HORIZON_MIN", 0.0)
-    monkeypatch.setattr(journal, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls: now)}))
+    monkeypatch.setattr(journal, "moscow", lambda: now)
     lp.journal_record(data, "analysis_consensus", [[1, 2, 3, 4, 5]], "", ordered=False)      # ряд подряд, «даты»
     lp.journal_record(data, "least", [[6, 7, 8, 9, 10]], "", ordered=False)
     r = rarity.read("5x36")
@@ -124,7 +124,7 @@ def test_bot_next_draw_block_and_archive_button(monkeypatch):
     data, now = _fast_game()
     monkeypatch.setattr(lp, "game_activity", lambda d: {"active": True})
     monkeypatch.setattr(lp, "FORECAST_HORIZON_MIN", 0.0)
-    monkeypatch.setattr(journal, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls: now)}))
+    monkeypatch.setattr(journal, "moscow", lambda: now)
     lp.journal_record(data, "analysis_consensus", [[3, 9, 17, 26, 35]], "", ordered=False)
     assert "Есть у каждого метода" not in bot.next_draw_block("5x36", now)          # пока метод один — нечего сравнивать
     lp.journal_record(data, "godmode", [[3, 9, 18, 27, 36]], "", ordered=False)

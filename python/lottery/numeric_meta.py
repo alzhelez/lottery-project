@@ -5,11 +5,11 @@ created from causal historical replays; the actual draw is used only as a label.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from math import exp
 from typing import Mapping, Sequence
 
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 HYPOTHESES = ("5", "7", "10", "12", "14")
 PICKS_PER_BLOCK = 4
 FEATURE_COUNT = 8
@@ -34,23 +34,34 @@ def candidate_features(number: int, block_index: int,
                        hypothesis_predictions: Mapping[str, Sequence[Sequence[int]]],
                        prior_actuals: Sequence[Sequence[Sequence[int]]]) -> list[float]:
     """Causal features for a candidate number in one block."""
+    return _features(number, block_index, hypothesis_predictions, _counts(prior_actuals, block_index))
+
+
+def _counts(prior, index):
+    blocks = [draw[index] for draw in prior if len(draw) == 2]
+    recent = [draw[index] for draw in prior[-100:] if len(draw) == 2]
+    return (Counter(n for b in recent for n in set(b)), len(recent),
+            Counter(n for b in blocks for n in set(b)), len(blocks))
+
+
+def _features(number, block_index, hypothesis_predictions, counts):
     membership = []
     for hypothesis in HYPOTHESES:
         blocks = hypothesis_predictions.get(hypothesis)
         if blocks is None or len(blocks) != 2:
             raise ValueError(f"Missing numeric prediction for hypothesis {hypothesis}")
         membership.append(float(number in blocks[block_index]))
-    recent = [draw[block_index] for draw in prior_actuals[-100:] if len(draw) == 2]
-    all_prior = [draw[block_index] for draw in prior_actuals if len(draw) == 2]
-    recent_rate = sum(number in block for block in recent) / len(recent) if recent else 0.0
-    lifetime_rate = sum(number in block for block in all_prior) / len(all_prior) if all_prior else 0.0
+    recent, size, lifetime, total = counts
+    recent_rate = recent[number] / max(1, size)
+    lifetime_rate = lifetime[number] / max(1, total)
     return membership + [sum(membership), recent_rate, lifetime_rate]
 
 
 def make_examples(draws: Sequence[Mapping]) -> dict[str, dict[str, list[dict]]]:
     """Build per-installation, per-block candidate labels using prior draws only."""
     ordered = sorted(draws, key=lambda item: int(item["draw_no"]))
-    prior_by_installation: dict[str, list[list[list[int]]]] = defaultdict(list)
+    windows = defaultdict(deque)
+    recent, lifetime, totals = defaultdict(Counter), defaultdict(Counter), Counter()
     output: dict[str, dict[str, list[dict]]] = defaultdict(lambda: {"0": [], "1": []})
     for draw in ordered:
         installation = str(draw.get("installation") or "LEGACY")
@@ -62,19 +73,26 @@ def make_examples(draws: Sequence[Mapping]) -> dict[str, dict[str, list[dict]]]:
         domain = draw.get("domain")
         if domain is None or len(domain) != 2:
             raise ValueError("Each training draw must provide the full candidate domain for both blocks")
-        prior_actuals = prior_by_installation[installation]
         for block_index in range(2):
             candidates = sorted({int(n) for n in domain[block_index]})
             if len(candidates) < PICKS_PER_BLOCK:
                 raise ValueError(f"domain block {block_index + 1} has fewer than four candidates")
+            key = installation, block_index
+            window = windows[key]
+            counts = recent[key], len(window), lifetime[key], totals[key]
             for number in candidates:
                 output[installation][str(block_index)].append({
                     "draw_no": int(draw["draw_no"]),
-                    "features": candidate_features(number, block_index, predictions, prior_actuals),
+                    "features": _features(number, block_index, predictions, counts),
                     "label": int(number in actual[block_index]),
                     "number": number,
                 })
-        prior_by_installation[installation].append(actual)
+            if len(window) == 100:
+                recent[key].subtract(window.popleft())
+            window.append(actual[block_index])
+            recent[key].update(actual[block_index])
+            lifetime[key].update(actual[block_index])
+            totals[key] += 1
     return dict(output)
 
 
@@ -84,7 +102,7 @@ def _fit(samples: Sequence[Mapping]) -> dict | None:
     try:
         from sklearn.linear_model import LogisticRegression
         model = LogisticRegression(C=0.5, solver="liblinear", max_iter=500,
-                                   class_weight="balanced", random_state=17)
+                                   intercept_scaling=10, random_state=17)
         model.fit([item["features"] for item in samples],
                   [int(item["label"]) for item in samples])
         return {"coef": [float(v) for v in model.coef_[0]],
@@ -100,6 +118,11 @@ def _probability(features: Sequence[float], fitted: Mapping) -> float:
         return 1.0 / (1.0 + exp(-z))
     e = exp(z)
     return e / (1.0 + e)
+
+
+def _hits(rows, fitted):
+    ranked = sorted(rows, key=lambda r: (-_probability(r["features"], fitted), r["number"]))
+    return sum(int(r["label"]) for r in ranked[:PICKS_PER_BLOCK])
 
 
 def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
@@ -122,6 +145,7 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
             rows = examples[installation][block]
             draw_nos = sorted({int(item["draw_no"]) for item in rows})
             scores = []
+            hits = 0
             evaluated_draws = 0
             fitted = None
             train_rows = []
@@ -141,6 +165,7 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
                 if fitted:
                     scores.extend((_probability(item["features"], fitted) - int(item["label"])) ** 2
                                   for item in target_rows)
+                    hits += _hits(target_rows, fitted)
                     evaluated_draws += 1
                 train_rows.extend(target_rows)
                 completed_steps += 1
@@ -149,6 +174,7 @@ def train_walk_forward(draws: Sequence[Mapping], min_train_draws: int = 30,
             models[installation][block] = _fit(rows)
             diagnostics[installation][block] = {
                 "draws": len(draw_nos), "walk_forward_draws": evaluated_draws,
+                "walk_forward_hits": hits,
                 "walk_forward_samples": len(scores),
                 "walk_forward_brier": sum(scores) / len(scores) if scores else None,
                 "min_train_draws": min_train_draws, "refit_every": refit_every,
@@ -215,6 +241,7 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
             old_draws = int(previous_diag.get("walk_forward_draws") or 0)
             old_brier = previous_diag.get("walk_forward_brier")
             score_sum = (float(old_brier) * old_samples) if old_brier is not None else 0.0
+            hits = previous_diag.get("walk_forward_hits", 0)
             added_scores = 0
             added_draws = 0
 
@@ -225,6 +252,7 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
                              for item in target_rows]
                     score_sum += sum(batch)
                     added_scores += len(batch)
+                    hits += _hits(target_rows, fitted)
                     added_draws += 1
                 completed_steps += 1
                 if progress and (completed_steps % 25 == 0 or completed_steps == total_steps):
@@ -240,6 +268,7 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
                 **previous_diag,
                 "draws": len(draw_nos),
                 "walk_forward_draws": old_draws + added_draws,
+                "walk_forward_hits": hits,
                 "walk_forward_samples": total_samples,
                 "walk_forward_brier": score_sum / total_samples if total_samples else None,
                 "min_train_draws": min_train_draws,
@@ -278,9 +307,10 @@ def predict_next(model: Mapping, hypothesis_predictions: Mapping[str, Sequence[S
     output, probabilities = [], []
     for block_index, domain in enumerate(domains):
         fitted = fitted_by_block.get(str(block_index))
+        counts = _counts(prior_actuals, block_index)
         ranked = []
         for number in sorted({int(value) for value in domain}):
-            features = candidate_features(number, block_index, predictions, prior_actuals)
+            features = _features(number, block_index, predictions, counts)
             probability = _probability(features, fitted) if fitted else sum(features[:5]) / len(HYPOTHESES)
             ranked.append((probability, number))
         ranked.sort(key=lambda item: (item[0], -item[1]), reverse=True)
@@ -288,7 +318,8 @@ def predict_next(model: Mapping, hypothesis_predictions: Mapping[str, Sequence[S
         if len(chosen) != PICKS_PER_BLOCK:
             raise ValueError(f"Block {block_index + 1} domain has fewer than four candidates")
         output.append(chosen)
-        probabilities.append([{"number": number, "probability": probability}
+        probabilities.append([{"number": number, "probability": probability if fitted else None,
+                               "vote_share": None if fitted else probability}
                               for probability, number in ranked])
     return {"draw_no": None, "installation": installation, "blocks": output,
             "formatted": ",".join(map(str, output[0])) + "|" + ",".join(map(str, output[1])),

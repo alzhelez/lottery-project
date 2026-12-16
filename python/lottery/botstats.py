@@ -24,7 +24,7 @@ MONTH_DAYS = 30
 HALF_YEAR_MONTHS = 6
 # активные методы обеих версий; архивные — на сайте
 ORDER = ("final", "analysis_consensus", "godmode", "least", "final_v2", "consensus_v2", "godmode_v2", "least_v2")
-LEGEND = ("Ф — финальное предсказание, К — консенсус, Б — режим Бога, "
+LEGEND = ("Ф — финальное предсказание, К — консенсус, Б — переобучаемый режим, "
           "Н — наименее вероятные (у них меньше — лучше); с цифрой 2 — вторая версия метода")
 
 _cache: dict[str, tuple[tuple, dict]] = {}

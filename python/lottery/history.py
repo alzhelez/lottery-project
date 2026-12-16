@@ -120,7 +120,7 @@ def chaos_rows(data: GameData, nos: set[int] | None = None):
 
 def leader_rows(data: GameData, nos: set[int]):
     data, _ = change_points.apply(data)
-    """Режим Бога на новые тиражи без перебора: модель-лидер прошлого запуска (как в журнале
+    """Переобучаемый режим на новые тиражи без перебора: модель-лидер прошлого запуска (как в журнале
     между запусками) — на каждый тираж по тиражам до него."""
     from .evaluate import Evaluator
     from .games import results_dir
@@ -219,7 +219,7 @@ def save(data: GameData, rows: Rows, details: dict[str, str], acc: dict, scorer:
 
 def build(data: GameData, godmode: list[dict] | None = None, godmode_title: str = "",
           now: datetime | None = None, chaos: bool = False) -> tuple[dict, dict]:
-    """Полная сборка истории игры. godmode — прогнозы «лидера за всю историю» режима Бога
+    """Полная сборка истории игры. godmode — прогнозы «лидера за всю историю» переобучаемого режима
     ([{no, predicted}], godmode.auto_run c retro_from_no). Возвращает (история, сведения).
 
     «Порядок из хаоса» — в архиве методов и считается отдельно (chaos=True; кнопка «Запустить

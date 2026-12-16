@@ -83,7 +83,7 @@ def test_final_is_recorded_after_two_sources(monkeypatch):
     data, now = _fast_game()
     monkeypatch.setattr(lp, "game_activity", lambda d: {"active": True})
     monkeypatch.setattr(lp, "FORECAST_HORIZON_MIN", 0.0)
-    monkeypatch.setattr(journal, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls: now)}))
+    monkeypatch.setattr(journal, "moscow", lambda: now)
     lp.journal_record(data, "analysis_best", [[9, 10, 11, 12, 13]], "", ordered=False)      # архивный — не пишется
     assert not journal.load("5x36")["entries"]
     lp.journal_record(data, "analysis_consensus", [[1, 2, 3, 4, 5]], "", ordered=False)
@@ -105,7 +105,7 @@ def test_final_keeps_record_time_for_started_draw(monkeypatch):
     clock = {"now": now}
     monkeypatch.setattr(lp, "game_activity", lambda d: {"active": True})
     monkeypatch.setattr(lp, "FORECAST_HORIZON_MIN", 40.0)
-    monkeypatch.setattr(journal, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls: clock["now"])}))
+    monkeypatch.setattr(journal, "moscow", lambda: clock["now"])
     lp.journal_record(data, "godmode", [[1, 2, 3, 4, 5]], "", ordered=False)
     lp.journal_record(data, "analysis_consensus", [[1, 2, 3, 4, 6]], "", ordered=False)
     first = {e["draw_no"]: e for e in journal.load("5x36")["entries"] if e["source"] == "final"}
@@ -114,7 +114,7 @@ def test_final_keeps_record_time_for_started_draw(monkeypatch):
     # те же числа — запись не трогается
     lp.record_final(data)
     assert {e["id"] for e in journal.load("5x36")["entries"] if e["source"] == "final"} == {e["id"] for e in first.values()}
-    # прошло 20 минут: ближайший тираж уже сыгран, архив ещё не обновлён; «Режим Бога» дописывает прогноз
+    # прошло 20 минут: ближайший тираж уже сыгран, архив ещё не обновлён; «Переобучаемый режим» дописывает прогноз
     clock["now"] = now + timedelta(minutes=20)
     lp.journal_record(data, "godmode", [[1, 2, 3, 4, 5]], "пересчитан", ordered=False)
     lp.journal_record(data, "least", [[1, 2, 3, 21, 22]], "", ordered=False)

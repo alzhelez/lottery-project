@@ -80,7 +80,8 @@ def test_cli_records_only_for_active_games(data_dir):
                    env=env, check=True, capture_output=True, timeout=300)
     assert journal.load("5x36")["entries"] == []
 
-    now = datetime.now().replace(second=0, microsecond=0)
+    from lottery.clock import moscow
+    now = moscow().replace(second=0, microsecond=0)
     write_draws(draws_path("5x36"), [Draw(i + 1, (now - timedelta(hours=400 - i)).strftime("%d.%m.%Y %H:%M"),
                                           (tuple(range(1 + i % 30, 6 + i % 30)),)) for i in range(400)])
     write_meta("5x36", checked_at=now.isoformat())

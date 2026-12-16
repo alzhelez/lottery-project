@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .video_model import validate
+from . import studio
 
 HZ = 8
 
@@ -82,6 +83,12 @@ def scan(cap, cfg, fps):
             ok, frame = cap.retrieve()
             if not ok:
                 raise ValueError("Decode error")
+            if cfg.get("studio"):
+                current = studio.activity(frame)
+                activity.append(0 if prev is None else studio.change(current, prev))
+                prev = current
+                i += 1
+                continue
             gray = cv2.cvtColor(
                 cv2.resize(crop(frame, cfg["drum"]), (160, 120)), cv2.COLOR_BGR2GRAY
             )
@@ -91,6 +98,11 @@ def scan(cap, cfg, fps):
         i += 1
     if i + 2 < cap.get(cv2.CAP_PROP_FRAME_COUNT):
         raise ValueError("Incomplete recording")
+    if cfg.get("studio"):
+        start, end = bounds(activity, 0.27)
+        return studio.refine(cap, fps, start, True), studio.refine(
+            cap, fps, end + 0.25, False
+        )
     return bounds(activity, cfg["threshold"])
 
 
@@ -180,6 +192,11 @@ def process(path, clip, cfg):
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not HZ <= fps <= 240:
             raise ValueError("Unsupported FPS")
+        duration = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+        samples = [read_at(cap, duration * t) for t in (0.25, 0.65, 0.95)]
+        if not all(studio.is_game(f) for f in samples):
+            raise ValueError("review_game: unknown overlay, expected 4x20")
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
         start, end = scan(cap, cfg, fps)
         tmp = clip.with_suffix(".part.mp4")
         subprocess.run(
@@ -198,6 +215,8 @@ def process(path, clip, cfg):
                 "-an",
                 "-c:v",
                 "libx264",
+                "-threads",
+                "2",
                 "-preset",
                 "veryfast",
                 "-crf",
@@ -210,12 +229,14 @@ def process(path, clip, cfg):
         flow = motion(tmp, cfg["drum"])
         tmp.replace(clip)
         votes = Counter()
-        for offset in sorted(set(cfg["offsets"])):
+        for offset in (
+            [-8, -18, -28] if cfg.get("studio") else sorted(set(cfg["offsets"]))
+        ):
             try:
-                frame = read_at(cap, end + offset)
+                frame = read_at(cap, (duration if cfg.get("studio") else end) + offset)
             except ValueError:
                 continue
-            result = ocr(frame, cfg)
+            result = studio.result(frame) if cfg.get("studio") else ocr(frame, cfg)
             if result and validate([result[:4], result[4:]]):
                 votes[result] += 1
         numbers = None
@@ -223,6 +244,7 @@ def process(path, clip, cfg):
             result = next(iter(votes))
             numbers = [list(result[:4]), list(result[4:])]
         return {
+            "game": "4x20",
             "start": start,
             "end": end,
             "motion": flow,

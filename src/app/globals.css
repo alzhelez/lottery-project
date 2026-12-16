@@ -343,7 +343,7 @@ details.faq summary { cursor: pointer; font-weight: 600; }
 .curve-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr)); gap: 1rem; }
 .curve-grid h4 { margin: .4rem 0; }
 
-/* всеобъемлющий режим Бога на главной */
+/* всеобъемлющий переобучаемый режим на главной */
 .god-all { background: radial-gradient(120% 140% at 100% 0%, rgba(242, 179, 61, .10), transparent 55%), var(--card);
   border: 1px solid var(--line); border-radius: var(--radius-l); padding: 1.1rem 1.3rem; margin: 1.2rem 0; }
 .god-all h2 { font-family: var(--display); font-size: 1.15rem; font-weight: 600; margin-bottom: .3rem; }

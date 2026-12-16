@@ -620,7 +620,7 @@ def update_game(game: Game, log=print, on_status=None, notify_journal: bool = Tr
 
     cleanup_stale_tmp(draws_path(game.slug).parent)
     if store.added:
-        # после новых тиражей продолжить режим Бога нельзя — сохранение только занимает место
+        # после новых тиражей продолжить переобучаемый режим нельзя — сохранение только занимает место
         from .godmode import drop_state
         from .games import results_dir
         drop_state(results_dir(game.slug) / "godmode_state.npz")

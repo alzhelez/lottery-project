@@ -1,4 +1,4 @@
-"""Режим Бога считает в одном потоке: автозапуск считает две игры параллельно, и потоки бустинга
+"""Переобучаемый режим считает в одном потоке: автозапуск считает две игры параллельно, и потоки бустинга
 и numpy двух процессов, деля ядра, замедляли расчёт в 3–4 раза."""
 import numpy as np  # noqa: F401 — загружает OpenBLAS, чтобы было что ограничивать
 from threadpoolctl import threadpool_info
@@ -25,4 +25,4 @@ def test_thread_limit_can_be_disabled(monkeypatch):
 
 
 def test_wrapper_keeps_docstring():
-    assert "Режим Бога" in (gm.run_godmode.__doc__ or "")
+    assert "Переобучаемый режим" in (gm.run_godmode.__doc__ or "")

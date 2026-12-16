@@ -51,10 +51,16 @@ def verified(root, schedule, now):
         dt = d.dt.replace(tzinfo=MSK)
         if dt >= now:
             continue
-        if api.get(no, schedule.get(dt.strftime("%H:%M"))) != "L":
+        if (
+            dt.hour not in HOURS
+            or dt.minute
+            or api.get(no, schedule.get(dt.strftime("%H:%M"))) != "L"
+        ):
             issues[no] = "outside slots or conflicting mechanism"
         elif rec.get("error"):
             issues[no] = rec["error"]
+        elif rec.get("game") != "4x20":
+            issues[no] = "review game or rescan old recording"
         elif not validate(rec.get("numbers") or []):
             issues[no] = "review OCR"
         elif [sorted(b) for b in d.blocks] != [sorted(b) for b in rec["numbers"]]:

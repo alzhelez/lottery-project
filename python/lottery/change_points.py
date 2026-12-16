@@ -1,7 +1,7 @@
 """Точки отсчёта после изменения правил лотереи.
 
 Архив тиражей не удаляется. Точка отсчёта ограничивает данные, которые видят анализ,
-история прогнозов, доверие к методам и режим Бога. Старые записи журнала остаются
+история прогнозов, доверие к методам и переобучаемый режим. Старые записи журнала остаются
 для аудита, но не участвуют в новом расчёте доверия.
 """
 from __future__ import annotations
@@ -22,7 +22,10 @@ if TYPE_CHECKING:
 RESETS_VERSION = 1
 
 CHANGES_PATH = Path(__file__).resolve().parents[2] / "config" / "game_changes.json"
-RESETS_PATH = data_dir() / "game_resets.json"
+
+
+def resets_path() -> Path:
+    return data_dir() / "game_resets.json"
 
 
 def parse_date(value: str | datetime) -> datetime:
@@ -63,7 +66,7 @@ def latest_change(slug: str) -> datetime | None:
 
 
 def load_resets() -> dict:
-    payload = _load_json(RESETS_PATH)
+    payload = _load_json(resets_path())
     payload.setdefault("version", RESETS_VERSION)
     payload.setdefault("games", {})
     return payload
@@ -71,8 +74,8 @@ def load_resets() -> dict:
 
 def save_resets(payload: dict) -> None:
     payload["updated_at"] = datetime.now().isoformat(timespec="seconds")
-    RESETS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    write_text(RESETS_PATH, json.dumps(payload, ensure_ascii=False, indent=1))
+    resets_path().parent.mkdir(parents=True, exist_ok=True)
+    write_text(resets_path(), json.dumps(payload, ensure_ascii=False, indent=1))
 
 
 def set_reset(slug: str, date: str | datetime, reason: str = "") -> dict:

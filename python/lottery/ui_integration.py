@@ -211,7 +211,8 @@ def get_all_games_summary() -> List[Dict]:
                 "avg_repeat": stats.get("avg_repeat") if stats else None
             })
 
-        except:
+        except (LookupError, ValueError, OSError, TypeError) as exc:
+            print(f"Ошибка обработки игры {game}: {exc}")
             continue
 
     return summary

@@ -10,6 +10,7 @@ interface Rec {
 }
 interface Rarity { score: number; flags: string[] }
 interface Source {
+  duplicate?: boolean; aliases?: { source: string; title: string }[]
   source: string; title: string; detail: string; numbers: number[][]; made_at: string | null; record: Rec | null
   rarity?: Rarity | null
 }
@@ -76,11 +77,12 @@ function RarityTag({ r }: { r?: Rarity | null }) {
 }
 
 function SourceRow({ s, common, size, fewer }: { s: Source; common?: number[][]; size: 'lg' | 'md' | 'sm'; fewer?: boolean }) {
+  if (s.duplicate) return null
   return (
     <div className="next-source" data-testid={`next-${s.source}`}>
       <span className="src-chip" title={s.title}>{SHORT[s.source]}</span>
       <div>
-        <div className="src-title">{s.title}{s.detail && <span className="muted">: {s.detail}</span>}</div>
+        <div className="src-title">{s.title}{s.aliases?.map(a => <span key={a.source} data-testid={`next-${a.source}`}> · {a.title}</span>)}{s.detail && <span className="muted">: {s.detail}</span>}</div>
         <BlockBalls blocks={s.numbers} marked={common} size={size} tone={fewer ? 'cold' : undefined} />
         <RarityTag r={s.rarity} />
         <RecordLine r={s.record} fewer={fewer} />
@@ -196,7 +198,7 @@ export function NextDrawCard({ slug, stamp, onAnalyzed }: { slug: string; stamp?
               </div>
             </div>
           )}
-          {!!data.archive?.length && (
+          {data.archive?.some(s => !s.duplicate) && (
             <details className="next-archive" data-testid="next-archive" style={{ margin: '.6rem 0' }}>
               <summary style={{ cursor: 'pointer' }}><b>Архив</b> <span className="muted small">— методы, запущенные вручную: {data.archive.map((s) => s.title).join(', ')}</span></summary>
               <div className="next-sources">
@@ -205,7 +207,7 @@ export function NextDrawCard({ slug, stamp, onAnalyzed }: { slug: string; stamp?
               <p className="muted small">Архивные методы в «Финальном предсказании» и в подсветке общих чисел не участвуют; их прогноз записан в журнал и будет сверен.</p>
             </details>
           )}
-          {!!data.v2?.length && (
+          {data.v2?.some(s => !s.duplicate) && (
             <div className="next-v2" data-testid="next-v2" style={{ margin: '.8rem 0' }}>
               <h3>Версия 2</h3>
               <p className="muted small">

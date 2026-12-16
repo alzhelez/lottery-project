@@ -1,4 +1,4 @@
-"""Экспорт, автозапуск и продолжение режима Бога."""
+"""Экспорт, автозапуск и продолжение переобучаемого режима."""
 import csv
 import json
 import os
@@ -24,7 +24,8 @@ def run(args, data_dir, timeout=600):
 
 
 def fresh_draws(n: int, k: int = 5, n_max: int = 36) -> list[Draw]:
-    now = datetime.now().replace(second=0, microsecond=0)
+    from lottery.clock import moscow
+    now = moscow().replace(second=0, microsecond=0)
     x = random_lotto(n, n_max, k, 11)
     return [Draw(i + 1, (now - timedelta(hours=n - i)).strftime("%d.%m.%Y %H:%M"),
                  (tuple(int(v) + 1 for v in np.nonzero(x[i])[0]),)) for i in range(n)]
@@ -225,7 +226,7 @@ def test_scan_skips_barely_changed_games(data_dir):
 
 
 def test_auto_runs_godmode_then_reuses_leader(data_dir):
-    """Автозапуск: режим Бога для игры с новыми тиражами (прогноз Б в журнал); в следующем
+    """Автозапуск: переобучаемый режим для игры с новыми тиражами (прогноз Б в журнал); в следующем
     цикле, пока не прошло 3 часа, — прогноз лидера прошлого запуска без перебора."""
     draws = fresh_draws(420)
     write_draws(draws_path("5x36"), draws[:-1])
@@ -245,7 +246,7 @@ def test_auto_runs_godmode_then_reuses_leader(data_dir):
     latest = max((e for e in entries if e["source"] == "godmode"), key=lambda e: e["made_at"])
     assert latest["draw_no"] >= gm["next"]["no"] and "лидер за всю историю" in latest["detail"]
     log = (data_dir / "logs" / "auto.log").read_text(encoding="utf-8")
-    assert "режим Бога за" in log
+    assert "переобучаемый режим за" in log
 
 
 def test_auto_skips_games_with_few_draws(data_dir):
@@ -257,7 +258,7 @@ def test_auto_skips_games_with_few_draws(data_dir):
 
 
 def test_auto_godmode_targets_future_draw_at_record_time(data_dir):
-    """Режим Бога в автозапуске идёт после анализа всех игр: если тираж, на который был анализ,
+    """Переобучаемый режим в автозапуске идёт после анализа всех игр: если тираж, на который был анализ,
     уже прошёл, прогноз Б пишется на ближайший будущий тираж (раньше 44% таких прогнозов
     журнал помечал «после тиража»)."""
     import argparse

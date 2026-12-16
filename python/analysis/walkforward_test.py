@@ -27,7 +27,8 @@ def walk_forward_test(game, method, train_size=100, test_size=50):
     """
     try:
         data = load_game_data(game)
-    except:
+    except (LookupError, ValueError, OSError, TypeError) as exc:
+        print(f"Ошибка обработки игры {game}: {exc}")
         return None
 
     if data.T < train_size + test_size:
@@ -108,7 +109,8 @@ def main():
 
         try:
             game = get_game(game_slug)
-        except:
+        except (LookupError, ValueError, OSError, TypeError) as exc:
+            print(f"Ошибка обработки игры {game_slug}: {exc}")
             print(f"  ❌ Игра {game_slug} не найдена")
             continue
 

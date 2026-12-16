@@ -47,7 +47,7 @@ def test_journal_record_writes_all_draws_until_next_cycle(monkeypatch):
     import lp
     data, now = _fast_game()
     monkeypatch.setattr(lp, "game_activity", lambda d: {"active": True})
-    monkeypatch.setattr(journal, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls: now)}))
+    monkeypatch.setattr(journal, "moscow", lambda: now)
     lp.journal_record(data, "analysis_consensus", [[1, 2, 3, 4, 5]], "", ordered=False)
     nos = sorted(e["draw_no"] for e in journal.load("5x36")["entries"] if e["source"] == "analysis_consensus")
     assert nos == list(range(402, 411))            # горизонт 130 минут — два цикла автозапуска

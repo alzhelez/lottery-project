@@ -12,7 +12,7 @@
 (data/journal_retro/<игра>.json) и в «Статистике» показываются своей таблицей.
 
 Источники: Л, К, Н, З — из одного сравнения методов (evaluate_game), Х — «порядок из хаоса»
-по способу розыгрыша каждого тиража, Б — «лидер за всю историю» режима Бога (короткий
+по способу розыгрыша каждого тиража, Б — «лидер за всю историю» переобучаемого режима (короткий
 запуск, эксперты отобраны по первой половине истории), Ф — «Финальное предсказание»: голосование
 этих источников с весами по доверию, накопленному к каждому тиражу.
 """
@@ -142,7 +142,7 @@ def run(slugs: list[str], days: int = RETRO_DAYS, godmode_budget: float = 3.0, l
             datas[slug] = load_game_data(get_game(slug))
         except ValueError:
             continue
-    # Б — режим Бога: короткий запуск на игру, по два процесса (как в автозапуске); прогнозы
+    # Б — переобучаемый режим: короткий запуск на игру, по два процесса (как в автозапуске); прогнозы
     # «лидера за всю историю» на все тиражи второй половины его истории
     godmode: dict[str, dict] = {}
     if godmode_budget > 0 and datas:
@@ -150,7 +150,7 @@ def run(slugs: list[str], days: int = RETRO_DAYS, godmode_budget: float = 3.0, l
         from concurrent.futures import ProcessPoolExecutor, as_completed
 
         from .godmode import auto_run
-        log(f"режим Бога: {len(datas)} игр по {godmode_budget:g} мин")
+        log(f"переобучаемый режим: {len(datas)} игр по {godmode_budget:g} мин")
         with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             futures = {pool.submit(auto_run, s, godmode_budget, GODMODE_MAX_DRAWS, d.draws[0].no): s
                        for s, d in datas.items() if d.draws}
@@ -159,7 +159,7 @@ def run(slugs: list[str], days: int = RETRO_DAYS, godmode_budget: float = 3.0, l
                 try:
                     godmode[slug] = fut.result()
                 except Exception as exc:  # noqa: BLE001
-                    log(f"{slug}: режим Бога — ошибка {type(exc).__name__}: {exc}")
+                    log(f"{slug}: переобучаемый режим — ошибка {type(exc).__name__}: {exc}")
     for slug, data in datas.items():
         t0 = time.time()
         gm = godmode.get(slug) or {}

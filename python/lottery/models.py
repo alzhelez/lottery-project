@@ -55,7 +55,7 @@ class Features:
             self._cache[key] = fn()
         return self._cache[key]
 
-    # без этих матриц перебор режима Бога пересчитывал бы их для каждого эксперта
+    # без этих матриц перебор переобучаемого режима пересчитывал бы их для каждого эксперта
     KEEP = ("stack", "gap", "last")
 
     def trim(self, max_bytes: float) -> int:
@@ -162,7 +162,8 @@ class Features:
             sigma2 = p * (1 - p) / np.maximum(n, 1.0)                      # (T+1)×1
             spread = rate.var(axis=1, keepdims=True)
             tau2 = np.maximum(spread - sigma2 * self.chi_q, 0.0)
-            shrink = np.where(n > 0, tau2 / (tau2 + sigma2), 0.0)
+            den = tau2 + sigma2
+            shrink = np.divide(tau2, den, out=np.zeros_like(den), where=(n > 0) & (den > 0))
             mean = p + shrink * (rate - p)
             # крошечная собственная случайность метода — чтобы при B = 0 методы не совпадали
             sd = np.sqrt(shrink * sigma2 + (1e-3 * np.sqrt(sigma2)) ** 2)
@@ -265,7 +266,7 @@ class Features:
 
     def feature_stack(self, sampled: bool = False) -> tuple[list[str], np.ndarray]:
         """Признаки для обучаемых моделей: (T+1)×N×F. sampled=True — частотные признаки
-        сэмплированием Томпсона (см. sampled): для смесей признаков режима Бога, иначе смесь с
+        сэмплированием Томпсона (см. sampled): для смесей признаков переобучаемого режима, иначе смесь с
         весом на «частоту за всю историю» неделями выбирает одни и те же числа."""
         def calc():
             names = ["rate10", "rate50", "rate200", "rate_all", "ewma20", "gap", "last", "markov", "pairs"]
@@ -408,7 +409,7 @@ def standard_models() -> list[Model]:
 
 
 def expert_grid(level: int) -> list[Model]:
-    """Расширенный пул экспертов для «режима Бога». level 1 — базовый, 2 — расширенный."""
+    """Расширенный пул экспертов для «переобучаемого режима». level 1 — базовый, 2 — расширенный."""
     out: list[Model] = []
     for seed in (101, 102, 103):
         out.append(Model(f"random_{seed}", f"Случайный выбор #{seed - 100}", "control", _rand(seed), control=True))
@@ -453,7 +454,7 @@ def expert_grid(level: int) -> list[Model]:
 
 
 def random_mixture(f_names: list[str], rng: np.random.Generator, idx: int) -> Model:
-    """Случайная линейная комбинация признаков — для случайного поиска в «режиме Бога»."""
+    """Случайная линейная комбинация признаков — для случайного поиска в «переобучаемом режиме»."""
     weights = rng.normal(size=len(f_names))
     weights /= np.abs(weights).sum()
 

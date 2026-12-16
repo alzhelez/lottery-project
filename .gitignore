@@ -37,3 +37,10 @@ data/draws/
 data/telegram_outbox.json
 data/my_tickets/
 backup/
+
+# Local runtime state and reproducible caches
+data/bot.lock
+data/telegram_settings.json
+data/game_resets.json
+data/history/
+data/journal_retro/

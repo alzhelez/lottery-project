@@ -5,7 +5,7 @@
   python python/lp.py fetch [--game 4x20 ...]     загрузить/обновить тиражи
   python python/lp.py scan                         тесты случайности по всем играм
   python python/lp.py analyze --game 4x20          сравнение методов на истории
-  python python/lp.py godmode --game 4x20 --budget 30   «режим Бога», бюджет в минутах
+  python python/lp.py godmode --game 4x20 --budget 30   «переобучаемый режим», бюджет в минутах
   python python/lp.py info --game 4x20             сведения о данных игры
   python python/lp.py journal [--game 4x20]        сверить журнал прогнозов с тиражами
   python python/lp.py auto [--every 1]             загрузка + анализ активных игр (по расписанию)
@@ -232,7 +232,7 @@ def target_mechanism(data, target: dict) -> str | None:
 
 
 def godmode_target(data, res: dict) -> None:
-    """Прогноз режима Бога — на ближайший будущий тираж, числа — в порядке выпадения."""
+    """Прогноз переобучаемого режима — на ближайший будущий тираж, числа — в порядке выпадения."""
     from lottery.journal import target_draw
     target = target_draw(data)
     mech = target_mechanism(data, target)
@@ -274,8 +274,12 @@ def journal_record(data, source: str, numbers, detail: str, draw_no: int | None 
         return
     items = []
     for t in forecast_targets(data, draw_no, mechanism):
+        if data.game.slug == "4x20" and source == "least_v2" and t["mechanism"] == "L":
+            continue
         nums = ordered_prediction(data, numbers, t["no"], t["mechanism"]) if ordered else [sorted(b) for b in numbers]
         items.append((t["no"], nums))
+    if not items:
+        return
     record_many(data, source, items, detail, ordered=ordered)
     if source not in FAMILIES:
         record_final(data)
@@ -294,7 +298,7 @@ def record_final(data) -> dict[int, list[list[int]]]:
     Уже записанный финальный прогноз переписывается, только если тираж ещё впереди (не раньше
     ближайшего по journal.target_draw) и числа изменились. Иначе запись, сделанная до тиража,
     получала бы новое время — после тиража, который уже сыгран, но ещё не загружен (например,
-    когда «Режим Бога» дописывает свой прогноз через несколько минут), — и сверка её не
+    когда «Переобучаемый режим» дописывает свой прогноз через несколько минут), — и сверка её не
     засчитывала («прогноз после тиража»): финальное предсказание теряло по тиражу за цикл."""
     from lottery import trust
     from lottery.journal import FAMILIES, load, record_many, target_draw
@@ -699,7 +703,7 @@ def pid_alive(pid: int) -> bool:
 
 def auto_once(args) -> dict:
     """Один цикл: загрузка тиражей → сверка журнала → анализ активных игр (прогноз в журнал)
-    → при необходимости режим Бога → проверка игр на случайность."""
+    → при необходимости переобучаемый режим → проверка игр на случайность."""
     from lottery.games import data_dir
     from lottery.stoloto import fetch_all
     status_path = data_dir() / "auto_status.json"
@@ -940,12 +944,12 @@ def cmd_retro(args) -> None:
         notify.send(bot.analysis_done_message(args.days, trust.load_trust()), "auto", force=True)
     emit({"type": "result", "status": res})
 from lottery.games import MIN_FORECAST_DRAWS as MIN_AUTO_DRAWS  # noqa: E402
-GODMODE_PER_CYCLE = 6       # режим Бога: не больше стольких игр за цикл (по 2 одновременно)
+GODMODE_PER_CYCLE = 6       # переобучаемый режим: не больше стольких игр за цикл (по 2 одновременно)
 GODMODE_MAX_DRAWS = 60_000
 
 
 def auto_godmode(args, predictions: dict, stage, log) -> None:
-    """Режим Бога в автозапуске: для игр с новыми тиражами, у которых прошлый запуск старше
+    """Переобучаемый режим в автозапуске: для игр с новыми тиражами, у которых прошлый запуск старше
     args.godmode_every часов (самые давние — первыми, не больше GODMODE_PER_CYCLE за цикл, по
     два процесса одновременно), args.godmode_budget минут на игру. Для остальных — прогноз
     модели-лидера прошлого запуска на новые тиражи (без перебора), чтобы у каждой игры был
@@ -958,7 +962,7 @@ def auto_godmode(args, predictions: dict, stage, log) -> None:
     now = datetime.now()
     busy = godmode_all_running()
     if busy:
-        log("режим Бога: идёт всеобъемлющий режим — новые запуски пропускаю, прогноз Б — лидер прошлого запуска")
+        log("переобучаемый режим: идёт всеобъемлющий режим — новые запуски пропускаю, прогноз Б — лидер прошлого запуска")
     for slug in predictions:
         if busy or _lock_alive(results_dir(slug) / "godmode.lock"):
             continue
@@ -972,7 +976,7 @@ def auto_godmode(args, predictions: dict, stage, log) -> None:
     run_now = [s for _, s in sorted(due, reverse=True)[:GODMODE_PER_CYCLE]]
     results: dict[str, dict] = {}
     if run_now:
-        stage("режим Бога", ", ".join(run_now))
+        stage("переобучаемый режим", ", ".join(run_now))
         # spawn, а не fork: после обучения бустинга в анализе (OpenMP) дочерний процесс,
         # созданный fork, зависает на первом же бустинге (на Linux и в Docker; Windows — всегда spawn)
         import multiprocessing
@@ -983,14 +987,14 @@ def auto_godmode(args, predictions: dict, stage, log) -> None:
                 try:
                     results[slug] = fut.result()
                 except Exception as exc:  # noqa: BLE001 — одна игра не должна ронять цикл
-                    log(f"{slug}: режим Бога — ошибка {type(exc).__name__}: {exc}")
+                    log(f"{slug}: переобучаемый режим — ошибка {type(exc).__name__}: {exc}")
     for slug, p in predictions.items():
         data = load_game_data(get_game(slug))
         res = results.get(slug)
         if res:
             numbers, detail = res["next"]["numbers"], (f"{res['next']['strategy']}"
                                                         + (f" → {res['next']['model']}" if res["next"]["model"] else ""))
-            log(f"{slug}: режим Бога за {res['elapsed_seconds']:.0f} с, экспертов {res['experts']}, "
+            log(f"{slug}: переобучаемый режим за {res['elapsed_seconds']:.0f} с, экспертов {res['experts']}, "
                 f"прогноз на тираж №{p['next_no']} записан в журнал")
         else:
             gm = _read_json(results_dir(slug) / "godmode.json") or {}
@@ -1002,8 +1006,8 @@ def auto_godmode(args, predictions: dict, stage, log) -> None:
                 numbers = None
             if not numbers:
                 continue
-            detail = f"лидер за всю историю «{leader['title']}» (режим Бога {gm['generated_at'][5:16].replace('T', ' ')})"
-        # режим Бога идёт после анализа всех игр (до получаса): у быстрых игр тираж, на который
+            detail = f"лидер за всю историю «{leader['title']}» (переобучаемый режим {gm['generated_at'][5:16].replace('T', ' ')})"
+        # переобучаемый режим идёт после анализа всех игр (до получаса): у быстрых игр тираж, на который
         # был анализ, к этому времени уже прошёл — прогноз Б пишется на ближайший будущий тираж
         # на момент записи (иначе журнал помечает его «после тиража» и не засчитывает)
         from lottery.journal import target_draw
@@ -1311,7 +1315,7 @@ def _write_json_quiet(path: Path, payload: dict) -> None:
         pass
 
 
-MAX_GODMODE_MIN = 480.0     # режим Бога работает до исчерпания перебора, но не дольше 8 часов
+MAX_GODMODE_MIN = 480.0     # переобучаемый режим работает до исчерпания перебора, но не дольше 8 часов
 
 
 def cmd_retrain(args) -> None:
@@ -1348,8 +1352,8 @@ def cmd_godmode(args) -> None:
     lock = folder / "godmode.lock"
     if _lock_alive(lock):
         held = _read_json(lock) or {}
-        raise SystemExit("По этой игре уже идёт " + ("всеобъемлющий режим Бога" if held.get("comprehensive")
-                                                     else "режим Бога") + " — дождитесь окончания или остановите его")
+        raise SystemExit("По этой игре уже идёт " + ("всеобъемлющий переобучаемый режим" if held.get("comprehensive")
+                                                     else "переобучаемый режим") + " — дождитесь окончания или остановите его")
     progress_file = folder / "godmode.progress.json"
     base = meta(data)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1442,7 +1446,7 @@ def godmode_all_plan(from_draw: int) -> tuple[list[str], dict, dict]:
 
 
 def cmd_godmode_all(args) -> None:
-    """Всеобъемлющий режим Бога: все игры по очереди, эксперты проверяются на каждом тираже
+    """Всеобъемлющий переобучаемый режим: все игры по очереди, эксперты проверяются на каждом тираже
     с from-го (каждый — только по предыдущим) до последнего, без ограничения длины истории.
     До budget минут на игру. --resume — продолжить остановленный проход: готовые игры не
     пересчитываются, прерванная продолжает с сохранения (если не пришли новые тиражи)."""
@@ -1451,7 +1455,7 @@ def cmd_godmode_all(args) -> None:
     from lottery.godmode import drop_state, run_godmode
     lock = data_dir() / "godmode_all.lock"
     if _lock_alive(lock):
-        raise SystemExit("Всеобъемлющий режим Бога уже идёт")
+        raise SystemExit("Всеобъемлющий переобучаемый режим уже идёт")
     path = godmode_all_file()
     budget = min(max(args.budget, 1.0), MAX_GODMODE_MIN)
     state = _read_json(path) if args.resume else None
@@ -1827,7 +1831,7 @@ def cmd_numeric_train(args) -> None:
     """Resumable incremental training of the independent numeric meta-model."""
     from lottery.history import load as load_history
     from lottery.numeric_replay import replay_numeric_draws, _history_prefix_fingerprint
-    from lottery.numeric_meta import train_walk_forward, update_walk_forward
+    from lottery.numeric_meta import MODEL_VERSION, train_walk_forward, update_walk_forward
     from lottery.fsutil import write_text
     from lottery.games import results_dir
     from lottery.process_utils import pid_is_alive
@@ -1913,7 +1917,7 @@ def cmd_numeric_train(args) -> None:
         latest_no = max(int(item["draw_no"]) for item in replay)
         prefix_unchanged = bool(
             existing and existing.get("replay_prefix_fingerprint")
-            and existing.get("version") == 2
+            and existing.get("version") == MODEL_VERSION
             and existing.get("replay_prefix_fingerprint") ==
                 _history_prefix_fingerprint(history, int(existing.get("last_no") or 0))
         )
@@ -2010,7 +2014,7 @@ def cmd_numeric_predict(args) -> None:
     """Apply the trained numeric meta-model and persist stage-by-stage timings."""
     from lottery.history import load as load_history, dec
     from lottery.binary_analysis import installation_for, predict as predict_masks, _row_history_window
-    from lottery.numeric_meta import predict_next
+    from lottery.numeric_meta import MODEL_VERSION, predict_next
     from lottery.numeric_replay import calibration_before, prediction_events_before
     from lottery.games import results_dir
 
@@ -2080,6 +2084,8 @@ def cmd_numeric_predict(args) -> None:
     except (OSError, ValueError):
         raise SystemExit("Числовой ИИ ещё не обучен. Нажмите «Обучить числовой ИИ».")
     try:
+        if model.get("version") == 2 and MODEL_VERSION != 2:
+            raise SystemExit("Для новой калибровки нажмите «Обучить числовой ИИ». Сохранённые фрагменты будут использованы повторно.")
         incoming = json.loads(args.predictions_json)
     except (TypeError, ValueError):
         raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
@@ -2387,7 +2393,7 @@ def main() -> None:
     p.add_argument("--budget", type=float, default=480.0,
                    help="предел времени, минут (1–480); по умолчанию — до исчерпания перебора, не дольше 8 ч")
     p.add_argument("--resume", action="store_true", help="продолжить с сохранённого состояния")
-    p = sub.add_parser("godmode-all", help="всеобъемлющий режим Бога: все игры по очереди с 1000-го тиража")
+    p = sub.add_parser("godmode-all", help="всеобъемлющий переобучаемый режим: все игры по очереди с 1000-го тиража")
     p.add_argument("--from", dest="from_draw", type=int, default=GODMODE_ALL_FROM,
                    help="с какого по счёту тиража проверять экспертов (по умолчанию 1000)")
     p.add_argument("--budget", type=float, default=float(os.environ.get("LOTTERY_GODMODE_ALL_BUDGET", 480)),
@@ -2405,8 +2411,8 @@ def main() -> None:
     p.add_argument("--api", action="store_true", help="сохранить по 2 сырых ответа API на игру")
     p = sub.add_parser("auto", help="загрузка + анализ активных игр + журнал (для Планировщика)")
     p.add_argument("--game", action="append")
-    p.add_argument("--godmode-budget", type=float, default=5.0, help="минут режима Бога на игру (0 — не запускать)")
-    p.add_argument("--godmode-every", type=float, default=3.0, help="часов между запусками режима Бога для игры")
+    p.add_argument("--godmode-budget", type=float, default=5.0, help="минут переобучаемого режима на игру (0 — не запускать)")
+    p.add_argument("--godmode-every", type=float, default=3.0, help="часов между запусками переобучаемого режима для игры")
     p.add_argument("--every", type=float, default=0.0, help="повторять каждые N часов (для Docker)")
     p.add_argument("--skip-fetch", action="store_true")
     p.add_argument("--skip-scan", action="store_true")
@@ -2416,7 +2422,7 @@ def main() -> None:
     p.add_argument("--days", type=int, default=7, choices=[1, 3, 7, 14, 30])
     p.add_argument("--notify", action="store_true", help="прислать итог в Telegram (так запускает бот)")
     p.add_argument("--godmode-budget", type=float, default=RETRO_GODMODE_MIN,
-                   help="минут режима Бога на игру (0 — без Б; по умолчанию LOTTERY_RETRO_GODMODE_MIN или 3)")
+                   help="минут переобучаемого режима на игру (0 — без Б; по умолчанию LOTTERY_RETRO_GODMODE_MIN или 3)")
     p = sub.add_parser("rules", help="правила игр со stoloto.ru: как проходят розыгрыши, таблица выигрышей")
     p.add_argument("--game", action="append")
     p = sub.add_parser("nextdraw", help="ожидаемый возврат ближайших тиражей")

@@ -383,3 +383,10 @@ def test_digital_export_and_coverage(api):
     # «Всё на месте» — только когда история прогнозов на весь архив посчитана и пропусков нет.
     assert cov["complete"] == (cov["built"] and cov["draws"] > 0 and cov["missing_total"] == 0)
 
+
+
+def test_mechanism_summary_infers_missing_values(api):
+    journal = api.get("/api/games/6x45/journal").json()
+    grouped = {row["mechanism"]: row["summary"] for row in journal["byMechanism"]}
+    assert {m: sum(r["checked"] for r in rows) for m, rows in grouped.items()} == {"L": 2, "R": 3}
+    assert sum(r["checked"] for r in journal["summary"]) == 5

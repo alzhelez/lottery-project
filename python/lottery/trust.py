@@ -155,7 +155,7 @@ def final_numbers(by_source: dict[str, list[list[int]]], blocks: list[dict], w: 
     voters = [s for s in by_source if s not in LOWER]
     if not voters:
         return None
-    if len(voters) == 1:                    # голосует один метод (режима Бога на тираж нет) — Ф повторяет его
+    if len(voters) == 1:                    # голосует один метод (переобучаемого режима на тираж нет) — Ф повторяет его
         return [sorted(b) for b in by_source[voters[0]]]
     out = []
     for b, spec in enumerate(blocks):

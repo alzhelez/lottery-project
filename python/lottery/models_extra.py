@@ -181,7 +181,7 @@ def rhythm_scores(f: Features) -> np.ndarray:
 
 
 def extra_models() -> list[Model]:
-    """Новые методы для сравнения на странице игры (и в режиме Бога)."""
+    """Новые методы для сравнения на странице игры (и в переобучаемом режиме)."""
     return [
         Model("structure_100", "Структура тиража: десятки, чётность, половины (окно 100)", "structure",
               lambda f: structure_scores(f, 100), params={"window": 100}),

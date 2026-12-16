@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
+from .clock import moscow
 
 import numpy as np
 
@@ -42,7 +43,7 @@ def _api_next(slug: str) -> dict | None:
     if not d:
         return None
     return {"number": d.get("number"),
-            "date": datetime.fromtimestamp(d["date"]).isoformat(timespec="seconds") if d.get("date") else None,
+            "date": moscow(d["date"]).isoformat(timespec="seconds") if d.get("date") else None,
             "super_prize": d.get("superPrize"), "price": d.get("betCost"), "lototron": d.get("tvShow"),
             "prize_fund_pct": d.get("winnersDistribitionPers"), "jackpot_guaranteed": d.get("jackpotGuaranteed")}
 
@@ -139,7 +140,7 @@ def track(results: dict, now: datetime | None = None) -> dict:
     результату peak: {days — сколько дней наблюдений, max — прежний максимум возврата за полгода,
     is_max — нынешний возврат выше него}. История копится с версии 42.11.0."""
     from .fsutil import write_text
-    now = now or datetime.now()
+    now = now or moscow()
     hist = load_history()
     for slug, r in results.items():
         rows = [x for x in hist.get(slug, []) if (now - datetime.fromisoformat(x["at"])).days <= PEAK_KEEP_DAYS]
@@ -179,7 +180,7 @@ def compute_all(slugs: list[str], loader) -> dict:
 def to_notify(results: dict, now: datetime | None = None) -> list[dict]:
     """Тиражи, о которых стоит сообщить и ещё не сообщали: возврат выше порога или выше прежнего
     максимума за полгода (о максимуме одной игры — не чаще раза в PEAK_QUIET_DAYS дней)."""
-    now = now or datetime.now()
+    now = now or moscow()
     path = results_dir() / "nextdraw_notified.json"
     try:
         sent = set(json.loads(path.read_text(encoding="utf-8")))

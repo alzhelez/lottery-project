@@ -19,6 +19,7 @@ import json
 import os
 import re
 from datetime import datetime
+from .clock import moscow
 
 from .fsutil import write_text
 from .games import data_dir
@@ -142,7 +143,7 @@ def parse(slug: str, info: dict | None, table: dict | None, cms: dict | None, su
         "superprize_rows": sp_rows,
         "next_draw": {
             "number": draw.get("number"),
-            "date": datetime.fromtimestamp(draw["date"]).isoformat(timespec="seconds") if draw.get("date") else None,
+            "date": moscow(draw["date"]).isoformat(timespec="seconds") if draw.get("date") else None,
             "super_prize": draw.get("superPrize"),
             "jackpots": draw.get("jackpots") or [],
             "price": draw.get("betCost"),

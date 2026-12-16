@@ -60,7 +60,7 @@ const EXPORTS = [
   { format: 'csv', what: 'draws', label: 'Тиражи (.csv)' },
   { format: 'csv', what: 'journal', label: 'Журнал прогнозов (.csv)' },
   { format: 'csv', what: 'methods', label: 'Сравнение методов (.csv)' },
-  { format: 'csv', what: 'godmode', label: 'Лента режима Бога (.csv)' },
+  { format: 'csv', what: 'godmode', label: 'Лента переобучаемого режима (.csv)' },
 ]
 
 export function GameView({ info }: { info: Info }) {

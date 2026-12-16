@@ -14,6 +14,7 @@ import json
 import math
 import uuid
 from datetime import datetime
+from .clock import moscow
 
 import numpy as np
 from scipy import stats as sps
@@ -91,7 +92,7 @@ def _old(e: dict, now: datetime) -> bool:
 
 
 def _pack(journal: dict, now: datetime | None = None) -> str:
-    now = now or datetime.now()
+    now = now or moscow()
     shared: list = []
     index: dict[str, int] = {}
     lines = []
@@ -144,7 +145,7 @@ def target_draw(data: GameData, now: datetime | None = None) -> dict:
     Возвращает {no, date (ожидаемое время или None), how}."""
     import math
     from datetime import timedelta
-    now = now or datetime.now()
+    now = now or moscow()
     edge = now + timedelta(seconds=TARGET_MARGIN_S)
     last = data.draws[-1]
     anchor_no, anchor_dt = last.no, last.dt
@@ -198,7 +199,7 @@ def target_draws(data: GameData, now: datetime | None = None, horizon_s: float =
     следующего цикла — числа между циклами всё равно не меняются, а журнал набирает данные
     в разы быстрее. Следующий цикл заменяет ещё не сыгранные прогнозы свежими."""
     from datetime import timedelta
-    now = now or datetime.now()
+    now = now or moscow()
     first = target_draw(data, now)
     out = [first]
     if first["date"] is None:
@@ -236,7 +237,7 @@ def record_many(data: GameData, source: str, items: list[tuple[int, list[list[in
                 now: datetime | None = None, ordered: bool = False) -> list[dict]:
     """Прогнозы источника на несколько тиражей [(номер, числа)] — журнал читается и пишется один раз.
     Прогноз того же источника на тот же тираж заменяет прежний, пока тираж не сыгран."""
-    now = now or datetime.now()
+    now = now or moscow()
     journal = load(data.game.slug)
     nos = {int(no) for no, _ in items}
     entries = [e for e in journal["entries"]
@@ -250,7 +251,7 @@ def record_many(data: GameData, source: str, items: list[tuple[int, list[list[in
 def record(data: GameData, source: str, numbers: list[list[int]], detail: str = "",
            now: datetime | None = None, draw_no: int | None = None, ordered: bool = False) -> dict:
     """Записывает прогноз на тираж draw_no (по умолчанию — ближайший будущий, target_draw)."""
-    now = now or datetime.now()
+    now = now or moscow()
     draw_no = draw_no or target_draw(data, now)["no"]
     return record_many(data, source, [(draw_no, numbers)], detail, now, ordered)[0]
 
@@ -355,7 +356,7 @@ def reconcile(game: Game, now: datetime | None = None, collect: list | None = No
     journal = load(game.slug)
     if not journal["entries"]:
         return 0
-    now = now or datetime.now()
+    now = now or moscow()
     by_no = {d.no: d for d in load_game_draws(game)}
     from . import prizes as prizes_mod
     tables: PrizeLookup | None = None

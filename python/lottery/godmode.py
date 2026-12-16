@@ -1,4 +1,4 @@
-"""«Режим Бога»: потиражное предсказание с адаптацией модели.
+"""«Переобучаемый режим»: потиражное предсказание с адаптацией модели.
 
 Для каждого тиража t по порядку:
   1. все эксперты (модели) делают прогноз по тиражам < t;
@@ -57,7 +57,7 @@ STAGNATION_BATCHES = 40    # столько пачек подряд без ул�
 SAVE_EVERY_S = 300         # состояние на диск не чаще раза в 5 минут (и в конце стадий)
 
 
-STATE_MAX_AGE_DAYS = 14   # сохранения режима Бога старше — удаляются
+STATE_MAX_AGE_DAYS = 14   # сохранения переобучаемого режима старше — удаляются
 MIN_BUDGET_S = 60.0
 CHECKPOINT_EVERY_S = 600   # промежуточный итог поиска — раз в 10 минут (пересчёт стратегий дорогой)
 
@@ -188,7 +188,7 @@ def _vote(pool: ExpertPool, weights: np.ndarray, stacked: list[np.ndarray] | Non
     for b, spec in enumerate(pool.data.fmt.blocks):
         votes = np.zeros(rows * spec.size, np.float64)
         # пачка экспертов ограничена и по числу ячеек: на 190 тыс. тиражей 64 эксперта давали
-        # временные массивы по 0,8 ГБ (и пик памяти режима Бога больше 5 ГБ)
+        # временные массивы по 0,8 ГБ (и пик памяти переобучаемого режима больше 5 ГБ)
         chunk = max(1, min(VOTE_CHUNK, int(VOTE_CELLS // max(1, rows * spec.count))))
         for start in range(0, len(active), chunk):
             sel = active[start:start + chunk]
@@ -449,7 +449,7 @@ GODMODE_THREADS_ENV = "LOTTERY_GODMODE_THREADS"
 
 
 def thread_limit():
-    """Режим Бога считает в одном потоке (LOTTERY_GODMODE_THREADS, 0 — без ограничения).
+    """Переобучаемый режим считает в одном потоке (LOTTERY_GODMODE_THREADS, 0 — без ограничения).
     Автозапуск считает две игры параллельно, а бустинг (OpenMP) и numpy (OpenBLAS) каждого
     процесса по умолчанию занимают все ядра: процессы мешают друг другу, и расчёт шёл в 3–4 раза
     дольше (за 5 минут — 105 экспертов вместо полного перебора из 800). Одному процессу один поток
@@ -473,7 +473,7 @@ def thread_limit():
 def _run_godmode(data: GameData, budget_minutes: float, on_progress=None, on_checkpoint=None,
                 state_path=None, resume: bool = False, eval_from: int | None = None,
                 retro_from_no: int | None = None) -> dict:
-    """Режим Бога. budget_minutes — время этого запуска; при resume=True работа продолжается
+    """Переобучаемый режим. budget_minutes — время этого запуска; при resume=True работа продолжается
     с сохранённого состояния (пройденные стадии и найденные эксперты не пересчитываются).
     eval_from — индекс тиража, с которого эксперты проверяются (всеобъемлющий режим: с
     1000-го тиража); по умолчанию — после короткого разогрева (warmup_size)."""
@@ -638,7 +638,7 @@ def model_by_key(key: str, params: dict | None = None) -> Model | None:
         idx = int(key.split("_", 1)[1]) if key.split("_", 1)[1].isdigit() else 0
         return mixture_from_weights(np.asarray(params["w"], float), [], idx)
     # лидер прошлого запуска мог быть методом, которого больше нет (методы под игры gs_*,
-    # «эхо ±3» убраны в 42.7.0) — тогда None, и прогноз даст следующий запуск режима Бога
+    # «эхо ±3» убраны в 42.7.0) — тогда None, и прогноз даст следующий запуск переобучаемого режима
     for m in expert_grid(1) + [m for m in standard_models() if not m.control] + expert_grid(2):
         if m.key == key:
             return m
@@ -646,7 +646,7 @@ def model_by_key(key: str, params: dict | None = None) -> Model | None:
 
 
 def predict_leader(data: GameData, leader: dict | None) -> list[list[int]] | None:
-    """Прогноз модели-лидера (из прошлого запуска режима Бога) на следующий тираж."""
+    """Прогноз модели-лидера (из прошлого запуска переобучаемого режима) на следующий тираж."""
     if not leader:
         return None
     m = model_by_key(leader.get("key", ""), leader.get("params"))
@@ -657,7 +657,7 @@ def predict_leader(data: GameData, leader: dict | None) -> list[list[int]] | Non
 
 
 def auto_run(slug: str, budget_minutes: float, max_draws: int, retro_from_no: int | None = None) -> dict:
-    """Режим Бога для автозапуска (запускается в отдельном процессе): последние max_draws
+    """Переобучаемый режим для автозапуска (запускается в отдельном процессе): последние max_draws
     тиражей, без сохранения состояния для продолжения. retro_from_no — вернуть и прогнозы
     лидера на тиражи начиная с этого номера (ретро-проверка)."""
     from .drawfile import load_game_data

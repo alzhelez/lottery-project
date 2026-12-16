@@ -110,6 +110,10 @@ def merge_legacy(game: Game) -> tuple[int, int]:
     added = conflicts = 0
     for name in game.legacy:
         for d in read_draws(data_dir() / name, game.counts):
+            if game.slug == "4x20" and d.no == 12760 and d.no not in current:
+                # Conflicting legacy sources. Only admit the API result.
+                conflicts += 1
+                continue
             have = current.get(d.no)
             if have is None:
                 current[d.no] = d

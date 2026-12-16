@@ -67,7 +67,7 @@ def test_archive_checks(tmp_path, data_dir):
         if no == 2:
             numbers[0][0] = 1
         (records / f"{no}.json").write_text(
-            json.dumps({"numbers": numbers, "motion": [1.0] * 15})
+            json.dumps({"game": "4x20", "numbers": numbers, "motion": [1.0] * 15})
         )
     (data_dir / "draws" / "draws_4x20.txt").write_text("\n".join(lines))
     good, bad = verified(
@@ -122,7 +122,7 @@ def test_scheduled_output(tmp_path, data_dir, monkeypatch):
         blocks = "||".join(",".join(map(str, b)) for b in nums)
         lines.append(f"{dt:%d.%m.%Y %H:%M}||{no}||{blocks}")
         (records / f"{no}.json").write_text(
-            json.dumps({"numbers": nums, "motion": motion})
+            json.dumps({"game": "4x20", "numbers": nums, "motion": motion})
         )
     (data_dir / "draws" / "draws_4x20.txt").write_text("\n".join(lines))
     target = data[220][0]

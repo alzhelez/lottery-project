@@ -107,7 +107,7 @@ def test_frequency_models_do_not_freeze():
 
 
 def test_godmode_mixtures_do_not_stick():
-    """Смеси признаков режима Бога: самая длинная серия одного числа в прогнозах подряд — как у
+    """Смеси признаков переобучаемого режима: самая длинная серия одного числа в прогнозах подряд — как у
     случайного выбора (раньше число держалось в прогнозе по 10–40 тиражей)."""
     from lottery.godmode import mixture_from_weights
     x = random_lotto(8000, 20, 4, seed=5)

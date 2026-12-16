@@ -92,6 +92,12 @@ def seed_stats_journal() -> None:
                         "based_on": 99 + i, "blocks": [block], "numbers": [picks[hits]], "status": "checked",
                         "checked_at": "2026-11-01T12:00:00", "actual": [actual], "hits_by_block": [hits], "hits": hits,
                         "expected": 0.8, "variance": 0.6145})
+    for i, entry in enumerate(entries):
+        entry["draw_date"] = "01.11.2026 " + ("11:00" if i < 2 else "11:15")
+    (DATA / "rules").mkdir(exist_ok=True)
+    (DATA / "rules" / "6x45.json").write_text(json.dumps({
+        "schedule": {"times": {"11:00": "L", "11:15": "R"}}
+    }), encoding="utf-8")
     (DATA / "journal").mkdir(parents=True, exist_ok=True)
     (DATA / "journal" / "6x45.json").write_text(json.dumps({"game": "6x45", "entries": entries}, ensure_ascii=False),
                                                  encoding="utf-8")
