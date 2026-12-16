@@ -10,11 +10,12 @@
 """
 import argparse
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+MSK = timezone(timedelta(hours=3))
 FIXTURES = Path(__file__).parent / "fixtures"
 ACTIVE_WITHOUT_ARCHIVE = ["5x36"]
 STALE = {"duel"}
@@ -61,7 +62,7 @@ def prize_block(game: str, no: int, nums: list[int]):
 
 def load():
     games = {}
-    yesterday = datetime.now().replace(second=0, microsecond=0) - timedelta(days=1)
+    yesterday = datetime.now(MSK).replace(second=0, microsecond=0) - timedelta(days=1)
     for f in FIXTURES.glob("*.txt"):
         rows = []
         for line in f.read_text(encoding="utf-8").splitlines():
@@ -105,7 +106,7 @@ def release() -> list[int]:
     чтобы прогноз, сделанный до вызова, считался сделанным до тиража)."""
     out = []
     for g, d in list(HELD.items()):
-        dt = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=2)
+        dt = datetime.now(MSK).replace(second=0, microsecond=0) + timedelta(minutes=2)
         d = {**d, "_dt": dt, "date": dt.strftime("%Y-%m-%dT%H:%M:00.000+03:00")}
         GAMES[g].append(d)
         out.append(d["number"])
@@ -139,8 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                     return None
                 last = max(GAMES[n], key=lambda d: d["number"])
                 # как в реальном API: ближайший тираж всегда впереди (ровный час — для лототрона)
-                dt = (datetime.now() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
-                if dt - datetime.now() < timedelta(minutes=10):
+                dt = (datetime.now(MSK) + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+                if dt - datetime.now(MSK) < timedelta(minutes=10):
                     # в последние минуты часа тираж «через минуту» программа справедливо считает
                     # уже недоступным для прогноза — тесты ждут стабильный номер ближайшего тиража
                     dt += timedelta(hours=1)

@@ -61,8 +61,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     return NextResponse.json({ draw_no: null, active: info.activity.active, draws: info.draws, sources: [], least: null })
   }
   const nd = rules?.next_draw
-  const date: string | null = ev.target?.no === drawNo && ev.target?.date ? ev.target.date
+  const localDate: string | null = ev.target?.no === drawNo && ev.target?.date ? ev.target.date
     : nd?.number === drawNo && nd?.date ? nd.date : null
+  // Legacy schedule strings are Moscow wall time. Keep explicit offsets intact.
+  const date = localDate && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(localDate)
+    ? localDate + '+03:00' : localDate
   const latest = (source: string) => pending.filter((e) => e.source === source && e.draw_no === drawNo)
     .sort((a, b) => b.made_at.localeCompare(a.made_at))[0]
 
