@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { runEngine } from '@/lib/python'
 import { NextResponse } from 'next/server'
 import { readGameInfo, readJournal, readJson, readResult } from '@/lib/games'
 import { type JournalEntry, SOURCES, summarize } from '@/lib/journalStats'
@@ -6,7 +7,7 @@ import { dataDir, isValidSlug } from '@/lib/paths'
 
 export const dynamic = 'force-dynamic'
 
-type Entry = JournalEntry & { numbers: number[][]; detail?: string; source_title?: string; id: string }
+type Entry = JournalEntry & { shadow?: boolean; numbers: number[][]; detail?: string; source_title?: string; id: string }
 // активные методы; «наименее вероятные» — отдельным блоком
 const ORDER = ['final', 'analysis_consensus', 'godmode']
 // архивные: показываются, только если их запускали («Запустить архивные методы») и прогноз на тираж есть
@@ -46,22 +47,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const ev = analysis?.evaluation ?? {}
   const lastNo = info.last?.no ?? 0
 
-  // тираж — тот, на который записано больше всего источников (при равенстве — ближайший):
-  // прогноз пишется на все тиражи до следующего цикла, а переобучаемый режим у быстрых игр может начинать
-  // с более позднего тиража
-  const pending = entries.filter((e) => e.status === 'pending' && e.draw_no > lastNo)
-  const bySources = new Map<number, Set<string>>()
-  for (const e of pending) {
-    if (!bySources.has(e.draw_no)) bySources.set(e.draw_no, new Set())
-    bySources.get(e.draw_no)!.add(e.source)
-  }
-  const ranked = [...bySources.entries()].sort((a, b) => b[1].size - a[1].size || a[0] - b[0])
-  const drawNo: number | null = ranked.length ? ranked[0][0] : ev.target?.no ?? null
+  // The same calendar and safety margin as Telegram. Keep the saved view
+  // available if the local engine is offline.
+  const pending = entries.filter(e => e.status === 'pending' && e.draw_no > lastNo && !e.shadow)
+  const shared = pending.length
+    ? await runEngine(['next-visible', '--game', slug], 15000).catch(() => null)
+    : null
+  const earliest = pending.reduce((n, e) => Math.min(n, e.draw_no), Infinity)
+  const drawNo: number | null = typeof shared?.no === 'number' ? shared.no
+    : Number.isFinite(earliest) ? earliest : ev.target?.no ?? null
+  const excluded = new Set(entries.filter(e => e.status === 'pending' && e.draw_no === drawNo && e.shadow).map(e => e.source))
   if (drawNo == null) {
     return NextResponse.json({ draw_no: null, active: info.activity.active, draws: info.draws, sources: [], least: null })
   }
   const nd = rules?.next_draw
-  const localDate: string | null = ev.target?.no === drawNo && ev.target?.date ? ev.target.date
+  const localDate: string | null = typeof shared?.date === 'string' ? shared.date : ev.target?.no === drawNo && ev.target?.date ? ev.target.date
     : nd?.number === drawNo && nd?.date ? nd.date : null
   // Legacy schedule strings are Moscow wall time. Keep explicit offsets intact.
   const date = localDate && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(localDate)
@@ -79,7 +79,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     let numbers = e?.numbers ?? null
     let detail = e?.detail ?? ''
     // журнал пишется только для активной игры — иначе показываем прогноз из последнего анализа
-    if (fallback && !numbers && ev.target?.no === drawNo) {
+    if (fallback && !excluded.has(source) && !numbers && ev.target?.no === drawNo) {
       if (source === 'analysis_consensus') numbers = ev.next_consensus ?? null
       if (source === 'godmode' && godmode?.next?.no === drawNo) { numbers = godmode.next.numbers; detail = godmode.next.strategy ?? '' }
     }
@@ -104,13 +104,15 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const clock = date?.match(/(\d{2}:\d{2})/)?.[1]
   const mechanism = (ev.target?.no === drawNo ? ev.target?.mechanism : null) ?? (clock ? rules?.schedule?.times?.[clock] ?? (['10:00','12:00','14:00','16:00','18:00','22:00'].includes(clock) ? 'L' : null) : null)
   const sources = ORDER.map((s) => row(s, true)).filter((s) => s.numbers).map(group)
-  const v2 = V2.filter(s => !(slug === '4x20' && mechanism === 'L' && s === 'least_v2')).map((s) => row(s, false)).filter((s) => s.numbers).map(group)
+  const v2 = V2.map((s) => row(s, false)).filter((s) => s.numbers).map(group)
   // «Ф» строится из остальных методов: пока сам метод один, «общими» оказались бы все его числа
-  const common = sources.filter((s) => s.source !== 'final').length >= 2
+  const independent = sources.filter(s => s.source !== 'final')
+  const distinct = new Set(independent.map(s => JSON.stringify((s.numbers as number[][]).map(b => [...b].sort((a,b) => a-b)))))
+  const common = distinct.size >= 2
     ? commonNumbers(sources.map((s) => s.numbers as number[][])) : []
 
   const le = latest('least')
-  let least = ev.least?.status === 'ok' || le ? {
+  let least = !excluded.has('least') && (ev.least?.status === 'ok' || le) ? {
     numbers: le?.numbers ?? (ev.target?.no === drawNo ? ev.least?.next_prediction?.numbers : null) ?? null,
     model: le?.detail ?? ev.least?.next_prediction?.model ?? '',
     consensus: ev.target?.no === drawNo ? ev.least?.next_consensus ?? null : null,
@@ -128,7 +130,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
       return: money.return, usual_return: money.usual_return ?? null, price: money.price ?? null,
       peak: money.peak ?? null,
     } : null,
-    sources, least, common, archive, v2,
+    sources, least, common, archive, v2, excluded: [...excluded].map(s => SOURCES[s] ?? s),
     archive_titles: ARCHIVE.map((s) => SOURCES[s]),
     rare: rarity?.based_on === lastNo && rarity.applicable ? rarity.rare ?? null : null,
   })

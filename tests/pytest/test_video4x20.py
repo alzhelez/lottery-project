@@ -142,3 +142,14 @@ def test_scheduled_output(tmp_path, data_dir, monkeypatch):
     assert validate(result["numbers"])
     monkeypatch.setattr(video4x20, "train", lambda *args: pytest.fail("duplicate"))
     video4x20.tick(tmp_path)
+
+
+def test_tomorrow_keeps_earlier_predictions_when_one_slot_unavailable():
+    from video4x20 import next_day_preview
+    data = rows(217)
+    now = data[-1][0] + timedelta(minutes=5)
+    result = next_day_preview(fit(data), now, {**SCHEDULE, "22:00": "R"})
+    assert len(result["preview"]) == 5
+    assert len(result["skipped"]) == 1
+    assert not result["preview"][0]["outside_training_gap"]
+    assert result["preview"][-1]["outside_training_gap"]

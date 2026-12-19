@@ -143,6 +143,20 @@ def weights(slug: str, trust: dict | None = None) -> dict[str, float]:
     return {s: BASE_WEIGHT + max(0.0, rows.get(s, {}).get("trust", 50.0) - 50.0) / 50.0 for s in SOURCES if s not in FAMILIES}
 
 
+def unique_votes(by_source, weights, final):
+    # Positive votes and penalties have different meanings. Keep the strongest
+    # representative of each unordered pair of blocks within each direction.
+    selected = {}
+    for source in FAMILIES[final]:
+        if source not in by_source:
+            continue
+        key = source in LOWER, tuple(tuple(sorted(b)) for b in by_source[source])
+        old = selected.get(key)
+        if old is None or weights.get(source, BASE_WEIGHT) > weights.get(old, BASE_WEIGHT):
+            selected[key] = source
+    return {s: by_source[s] for s in selected.values()}
+
+
 def final_numbers(by_source: dict[str, list[list[int]]], blocks: list[dict], w: dict[str, float],
                   final: str = FINAL) -> list[list[int]] | None:
     """Числа финального предсказания по прогнозам источников на один тираж. Источник отдаёт вес
@@ -151,7 +165,7 @@ def final_numbers(by_source: dict[str, list[list[int]]], blocks: list[dict], w: 
     Голосуют только источники своей версии (journal.FAMILIES[final]: для «Ф» — К и Б со штрафом Н,
     для «Ф2» — К2 и Б2 со штрафом Н2); архивные и чужие не в счёт. Один голосующий — итог повторяет
     его числа; None — голосующих нет."""
-    by_source = {s: v for s, v in by_source.items() if s in FAMILIES[final]}
+    by_source = unique_votes(by_source, w, final)
     voters = [s for s in by_source if s not in LOWER]
     if not voters:
         return None
@@ -178,6 +192,7 @@ def final_numbers(by_source: dict[str, list[list[int]]], blocks: list[dict], w: 
 
 def final_detail(by_source: dict[str, list], w: dict[str, float], trust_rows: dict, final: str = FINAL) -> str:
     from .notify import SHORT
+    by_source = unique_votes(by_source, w, final)
     parts = [f"{SHORT.get(s, s)} {trust_rows[s]['trust']:.0f}" if s in trust_rows else f"{SHORT.get(s, s)} —"
              for s in FAMILIES[final] if s in by_source]
     return "голосование по доверию: " + ", ".join(parts)

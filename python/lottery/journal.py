@@ -233,8 +233,8 @@ def _entry(data: GameData, source: str, numbers, detail: str, now: datetime, dra
     }
 
 
-def record_many(data: GameData, source: str, items: list[tuple[int, list[list[int]]]], detail: str = "",
-                now: datetime | None = None, ordered: bool = False) -> list[dict]:
+def record_many(data: GameData, source: str, items: list[tuple[int, list[list[int]]]], detail: str | dict[int, str] = "",
+                now: datetime | None = None, ordered: bool = False, mechanisms=None, force_shadow=()) -> list[dict]:
     """Прогнозы источника на несколько тиражей [(номер, числа)] — журнал читается и пишется один раз.
     Прогноз того же источника на тот же тираж заменяет прежний, пока тираж не сыгран."""
     now = now or moscow()
@@ -242,7 +242,17 @@ def record_many(data: GameData, source: str, items: list[tuple[int, list[list[in
     nos = {int(no) for no, _ in items}
     entries = [e for e in journal["entries"]
                if not (e["draw_no"] in nos and e["source"] == source and e["status"] == "pending")]
-    new = [_entry(data, source, numbers, detail, now, no, ordered) for no, numbers in items]
+    new = [_entry(data, source, numbers, detail[no] if isinstance(detail, dict) else detail,
+                  now, no, ordered) for no, numbers in items]
+    if data.game.slug == "4x20" and new and mechanisms:
+        from .selection import Selection, segment
+        policy = Selection.from_entries(entries, min(nos))
+        for entry in new:
+            no = entry["draw_no"]
+            mech = mechanisms.get(no)
+            entry["mechanism"] = mech
+            if no in force_shadow or policy.excluded(segment(no, mech), source):
+                entry["shadow"] = True
     journal["entries"] = entries + new
     save(data.game.slug, journal)
     return new

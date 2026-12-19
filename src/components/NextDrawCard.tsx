@@ -18,6 +18,7 @@ interface NextData {
   draw_no: number | null; date?: string | null; how?: string | null; last_no?: number; active: boolean; draws?: number
   analysis_at?: string | null; super_prize?: number | null
   sources: Source[]
+  excluded?: string[]
   common?: number[][]
   archive?: Source[]
   v2?: Source[]
@@ -169,6 +170,11 @@ export function NextDrawCard({ slug, stamp, onAnalyzed }: { slug: string; stamp?
         </div>
       ) : (
         <>
+          {!!data.excluded?.length && (
+            <p className="muted small" data-testid="next-excluded">
+              Только для проверки (в среднем ≤ 1,5 попадания за последние 30–100 прогнозов в группе) — {data.excluded.join(', ')}
+            </p>
+          )}
           <div className="next-sources">
             {data.sources.map((s) => (
               <SourceRow key={s.source} s={s} common={data.common} size={s.source === 'final' ? 'lg' : 'md'} />

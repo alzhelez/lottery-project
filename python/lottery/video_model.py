@@ -151,6 +151,7 @@ def forecast(state, target, schedule):
         "pairs": state["pairs"],
         "numbers": top(scores),
         "experimental": True,
+        "outside_training_gap": gap > timedelta(hours=24),
     }
 
 

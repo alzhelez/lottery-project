@@ -77,6 +77,8 @@ def make_examples(draws: Sequence[Mapping]) -> dict[str, dict[str, list[dict]]]:
             candidates = sorted({int(n) for n in domain[block_index]})
             if len(candidates) < PICKS_PER_BLOCK:
                 raise ValueError(f"domain block {block_index + 1} has fewer than four candidates")
+            if not set(actual[block_index]).issubset(candidates):
+                raise ValueError(f"draw {draw['draw_no']}: actual outside domain of block {block_index + 1}")
             key = installation, block_index
             window = windows[key]
             counts = recent[key], len(window), lifetime[key], totals[key]
@@ -235,7 +237,7 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
             rows_by_draw: dict[int, list[dict]] = defaultdict(list)
             for item in rows:
                 rows_by_draw[int(item["draw_no"])].append(item)
-            fitted = models[installation].get(block)
+            fitted = None
             previous_diag = diagnostics[installation].get(block, {})
             old_samples = int(previous_diag.get("walk_forward_samples") or 0)
             old_draws = int(previous_diag.get("walk_forward_draws") or 0)
@@ -245,8 +247,17 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
             added_scores = 0
             added_draws = 0
 
-            for offset, draw_no in enumerate(new_draw_nos, 1):
+            # Match the expanding-window grid even when the update splits a refit interval.
+            start = len(draw_nos) - len(new_draw_nos)
+            for index, draw_no in enumerate(new_draw_nos, start):
                 target_rows = rows_by_draw[draw_no]
+                if index >= min_train_draws:
+                    phase = (index - min_train_draws) % refit_every
+                    if fitted is None or phase == 0:
+                        cutoff = index - phase if index == start else index
+                        fitted = _fit([row for no in draw_nos[:cutoff] for row in rows_by_draw[no]])
+                        if not fitted and cutoff < index:
+                            fitted = _fit([row for no in draw_nos[:index] for row in rows_by_draw[no]])
                 if fitted:
                     batch = [(_probability(item["features"], fitted) - int(item["label"])) ** 2
                              for item in target_rows]
@@ -257,8 +268,6 @@ def update_walk_forward(existing: Mapping, draws: Sequence[Mapping],
                 completed_steps += 1
                 if progress and (completed_steps % 25 == 0 or completed_steps == total_steps):
                     progress(completed_steps, total_steps, installation, block)
-                if offset % refit_every == 0:
-                    fitted = _fit([item for item in rows if int(item["draw_no"]) <= draw_no])
 
             # Final deployment coefficients are fitted once on all available
             # examples. Historical replay and old walk-forward targets are not repeated.

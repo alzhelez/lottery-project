@@ -118,6 +118,18 @@ def due(now):
     return None
 
 
+def next_day_preview(state, now, schedule):
+    day = now + timedelta(days=1)
+    preview, skipped = [], []
+    for hour in HOURS:
+        target = day.replace(hour=hour, minute=0, second=0, microsecond=0)
+        try:
+            preview.append(forecast(state, target, schedule))
+        except ValueError as exc:
+            skipped.append({"target": target.isoformat(), "reason": str(exc)})
+    return {"made_at": now.isoformat(), "preview": preview, "skipped": skipped}
+
+
 def tick(root):
     now = datetime.now(MSK)
     dt = due(now)
@@ -206,19 +218,9 @@ def main():
         state = train(root, now, schedule)
         if args.action == "tomorrow":
             day = now + timedelta(days=1)
-            preview = [
-                forecast(
-                    state,
-                    day.replace(hour=h, minute=0, second=0, microsecond=0),
-                    schedule,
-                )
-                for h in HOURS
-            ]
-            save(
-                root / f"preview-{day:%Y%m%d}.json",
-                {"made_at": now.isoformat(), "preview": preview},
-            )
-            print(preview)
+            report = next_day_preview(state, now, schedule)
+            save(root / f"preview-{day:%Y%m%d}.json", report)
+            print(report)
 
 
 if __name__ == "__main__":

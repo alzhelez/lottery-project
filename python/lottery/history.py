@@ -145,6 +145,7 @@ class Scorer:
     """Выпавшие числа и «угадано / ожидалось / дисперсия» прогноза — по номеру тиража."""
 
     def __init__(self, data: GameData):
+        self.slug = data.game.slug
         self.specs = data.fmt.blocks
         self.by_no = {d.no: d for d in data.draws}
         self._actual: dict[int, list[tuple[int, ...]] | None] = {}
@@ -180,20 +181,52 @@ def add_final(rows: Rows, scorer: Scorer, acc: dict[str, list[float]], nos: list
     from . import trust
     from .retro import final_weights
     blocks = [s.to_dict() for s in scorer.specs]
+    from .selection import Selection, WINDOW, segment
+    policy = Selection()
+    use_policy = getattr(scorer, "slug", None) == "4x20"
+    if use_policy:
+        from .prizes import mechanisms
+        stored = mechanisms("4x20")
+
+    def group_for(no):
+        d = scorer.by_no.get(no) if use_policy else None
+        return segment(no, stored.get(no), d.date) if d else None
+
+    # An incremental fill must start with the same preceding observations as a rebuild.
+    if use_policy and nos:
+        for source, forecasts in rows.items():
+            if source not in FAMILIES:
+                remaining = dict.fromkeys(("U1", "U2", "LEGACY", "R"), WINDOW)
+                seen = []
+                for prior in sorted((n for n in forecasts if n < nos[0]), reverse=True):
+                    group = group_for(prior)
+                    if remaining.get(group):
+                        remaining[group] -= 1
+                        seen.append((group, prior))
+                for group, prior in reversed(seen):
+                    policy.observe(group, source, scorer.score(prior, dec(forecasts[prior]))[0])
     for no in nos:
         by_source = {s: dec(r[no]) for s, r in rows.items() if s not in FAMILIES and no in r}
         if not by_source:
             continue
+        group = group_for(no)
+        active = {s: v for s, v in by_source.items() if not policy.excluded(group, s)}
         for final in FAMILIES:                        # «Ф» и «Ф2» — каждое по источникам своей версии
             kept = (keep or {}).get(final, {})
             if no in kept:
                 rows.setdefault(final, {})[no] = kept[no]
             else:
-                numbers = trust.final_numbers(by_source, blocks, final_weights(acc), final)
+                weights = final_weights(acc)
+                numbers = trust.final_numbers(active, blocks, weights, final)
+                if not numbers and len(active) != len(by_source):
+                    # Mirror the live measurement-only fallback. A disabled family
+                    # still needs a historical sample for coverage and recovery.
+                    numbers = trust.final_numbers(by_source, blocks, weights, final)
                 if numbers:
                     rows.setdefault(final, {})[no] = enc(numbers)
         for s, numbers in by_source.items():
             hits, mean, var = scorer.score(no, numbers)
+            policy.observe(group, s, hits)
             a = acc.setdefault(s, [0.0, 0.0, 0])
             a[0] += hits - mean
             a[1] += var
