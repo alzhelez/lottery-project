@@ -216,7 +216,12 @@ def add_final(rows: Rows, scorer: Scorer, acc: dict[str, list[float]], nos: list
             if no in kept:
                 rows.setdefault(final, {})[no] = kept[no]
             else:
-                numbers = trust.final_numbers(active, blocks, final_weights(acc), final)
+                weights = final_weights(acc)
+                numbers = trust.final_numbers(active, blocks, weights, final)
+                if not numbers and len(active) != len(by_source):
+                    # Mirror the live measurement-only fallback. A disabled family
+                    # still needs a historical sample for coverage and recovery.
+                    numbers = trust.final_numbers(by_source, blocks, weights, final)
                 if numbers:
                     rows.setdefault(final, {})[no] = enc(numbers)
         for s, numbers in by_source.items():

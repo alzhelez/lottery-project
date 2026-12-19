@@ -51,3 +51,17 @@ def test_segment_and_causal_validation():
     assert not Selection.from_entries([row, row], 14690).report()
     assert not Selection.from_entries([{**row, "made_at": "2026-01-03T10:00:00"}], 14690).report()
     assert Selection.from_entries([row], 14690).report()["U1"]["final"]["mean"] == 8
+
+
+def test_retro_keeps_measurement_when_last_voter_disabled():
+    from lottery import history
+    nos = list(range(1, 36))
+    scorer = SimpleNamespace(
+        slug="4x20", specs=[SimpleNamespace(to_dict=lambda: {"lo": 1, "hi": 20})] * 2,
+        by_no={n: SimpleNamespace(date="01.01.2026 10:00") for n in nos},
+        score=lambda no, picks: (0, 1.6, 1.078),
+    )
+    forecasts = dict.fromkeys(nos, "1,2,3,4|5,6,7,8")
+    rows = {"analysis_consensus": forecasts}
+    history.add_final(rows, scorer, {}, nos)
+    assert rows["final"] == forecasts
