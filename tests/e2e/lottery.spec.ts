@@ -247,16 +247,16 @@ test('журнал прогнозов: запись до тиража и све�
   await page.getByTestId('tab-journal').click()
   const entries = page.getByTestId('journal-entries')
   // в журнале — активные методы: Ф, К, Б, Н
-  await expect(entries).toContainText('7 источников')       // Ф, К, Б, Н, Ф2, К2, Б2
+  await expect(entries).toContainText('8 источников')       // Ф, К, Б, Н, Ф2, К2, Б2, Н2
   // «Обзор»: числа, которые есть у каждого метода (Ф, К, Б), обведены; Н в сравнении не участвует
   await page.getByTestId('tab-overview').click()
   const card = page.getByTestId('next-card')
   await expect(page.getByTestId('next-godmode')).toContainText('Переобучаемый режим')
   await expect(page.getByTestId('next-common')).toContainText('(Ф, К, Б)')
-  // версия 2 — отдельным блоком: Ф2, К2, Б2; в подсветке общих чисел не участвует
+  // версия 2 — отдельным блоком: Ф2, К2, Б2, Н2; в подсветке общих чисел не участвует
   const nextData = await (await request.get('/api/games/4x20/next')).json()
   const v2 = page.getByTestId('next-v2')
-  const expected = ['final_v2', 'consensus_v2', 'godmode_v2']
+  const expected = ['final_v2', 'consensus_v2', 'godmode_v2', 'least_v2']
   expect(nextData.mechanism).toBe('L')
   expect(nextData.v2.map((s: {source: string}) => s.source)).toEqual(expected)
   for (const id of expected) await expect(card.getByTestId(`next-${id}`)).toBeVisible()
@@ -283,14 +283,14 @@ test('журнал прогнозов: запись до тиража и све�
   expect(after.sources[0].numbers).toEqual(nextData.sources[0].numbers)
   await page.screenshot({ path: 'tests/e2e/.data/overview-next.png', fullPage: true })
   await page.getByTestId('tab-journal').click()
-  // «Все»: одна строка на тираж, по нажатию — прогнозы десяти источников (семь активных — две версии — и три архивных)
+  // «Все»: одна строка на тираж, по нажатию — прогнозы одиннадцати источников (восемь активных — две версии — и три архивных)
   await expect(page.getByTestId('journal-draw')).toHaveCount(1)
   await expect(entries).toContainText('ждёт тиража')
   await expect(entries).toContainText('№13896')
-  await expect(entries).toContainText('10 источников')
+  await expect(entries).toContainText('11 источников')
   await expect(entries.locator('thead th').filter({ hasText: 'Статус' })).toHaveCount(0)
   await page.getByTestId('journal-draw').click()
-  await expect(page.getByTestId('journal-source-row')).toHaveCount(10)
+  await expect(page.getByTestId('journal-source-row')).toHaveCount(11)
   await expect(entries).toContainText('Порядок из хаоса')
   await expect(entries).toContainText('Золотая середина')
   await page.getByTestId('journal-draw').click()
@@ -303,7 +303,7 @@ test('журнал прогнозов: запись до тиража и све�
   expect((await (await request.get(`${MOCK}/__release`)).json()).released).toEqual([13896])
   const job = await runJob(request, { kind: 'fetch', game: '4x20' })
   expect(job.status).toBe('done')
-  expect(job.games['4x20'].journal_checked).toBe(10)
+  expect(job.games['4x20'].journal_checked).toBe(11)
 
   await page.reload()
   await page.getByTestId('tab-journal').click()
@@ -326,7 +326,7 @@ test('журнал прогнозов: запись до тиража и све�
   await expect(page.getByTestId(`journal-mechanism-${unavailableMechanism}`)).toBeDisabled()
   await page.getByTestId('journal-clear-draw-filters').click()
   await page.getByTestId('journal-draw').click()
-  await expect(page.getByTestId('journal-source-row').filter({ hasText: 'сверен' })).toHaveCount(10)
+  await expect(page.getByTestId('journal-source-row').filter({ hasText: 'сверен' })).toHaveCount(11)
   const summary = page.getByTestId('journal-summary')
   // строка метода первой версии: «Режим Бога», но не «Переобучаемый режим v2»
   const v1row = (title: string) => summary.locator('tr').filter({ hasText: new RegExp(`^${title}(?! v2)`) })
@@ -334,7 +334,7 @@ test('журнал прогнозов: запись до тиража и све�
   for (const title of ['Лучший метод анализа', 'Консенсус методов', 'Переобучаемый режим', 'Порядок из хаоса', 'Золотая середина', 'Финальное предсказание', 'Наименее вероятные']) {
     await expect(v1row(title).locator('td').nth(1)).toHaveText('1')
   }
-  for (const title of ['Консенсус v2', 'Переобучаемый режим v2', 'Финальное предсказание v2']) {
+  for (const title of ['Консенсус v2', 'Переобучаемый режим v2', 'Финальное предсказание v2', 'Наименее вероятные v2']) {
     await expect(summary.locator('tr', { hasText: title }).locator('td').nth(1)).toHaveText('1')
   }
   await page.screenshot({ path: 'tests/e2e/.data/journal.png', fullPage: true })
@@ -343,12 +343,12 @@ test('журнал прогнозов: запись до тиража и све�
 test('статистика: анализ за период, доверие к методам и «По методам» по играм', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('link', { name: 'Статистика' }).click()
-  // по игре — раскрывающийся блок; до анализа в нём только журнал: у десяти источников по одному прогнозу
+  // по игре — раскрывающийся блок; до анализа в нём только журнал: у одиннадцати источников по одному прогнозу
   const game = page.getByTestId('stats-game').filter({ hasText: '4 из 20' })
   await expect(game).toContainText('анализ за период не проводился')
   await expect(game.getByTestId('journal-methods')).toBeHidden()
   await game.locator('summary').click()
-  await expect(game.getByTestId('journal-row')).toHaveCount(10)
+  await expect(game.getByTestId('journal-row')).toHaveCount(11)
   await expect(game.getByTestId('journal-row').filter({ hasText: /^Наименее вероятные(?! v2)/ })).toContainText('цель — выпасть реже')
   await expect(game).toContainText('нужно от 30 прогнозов')
   await expect(page.getByTestId('retro-status')).toContainText('ещё не проводился')
@@ -393,7 +393,7 @@ test('статистика: анализ за период, доверие к м
   const tab = page.getByTestId('stats-tab')
   await expect(tab.getByTestId('stats-game')).toHaveCount(1)
   await expect(tab.getByTestId('trust-table')).toBeVisible()
-  await expect(tab.getByTestId('journal-row')).toHaveCount(10)
+  await expect(tab.getByTestId('journal-row')).toHaveCount(11)
   await page.screenshot({ path: 'tests/e2e/.data/stats-tab.png', fullPage: true })
 })
 
@@ -583,9 +583,9 @@ test('автозапуск: цикл из приложения', async ({ page }
   await page.goto('/games/4x20')
   await page.getByTestId('tab-journal').click()
   await expect(page.getByTestId('journal-entries')).toContainText('№13897')
-  // в автозапуске у игры есть прогнозы активных методов обеих версий: Ф, К, Б, Н и Ф2, К2, Б2; архивные (Л, З, Х) цикл не считает
+  // в автозапуске у игры есть прогнозы активных методов обеих версий: Ф, К, Б, Н и Ф2, К2, Б2, Н2; архивные (Л, З, Х) цикл не считает
   await page.getByTestId('journal-draw').filter({ hasText: '№13897' }).click()
-  await expect(page.getByTestId('journal-source-row')).toHaveCount(7)
+  await expect(page.getByTestId('journal-source-row')).toHaveCount(8)
   for (const title of ['Лучший метод анализа', 'Золотая середина', 'Порядок из хаоса']) {
     await expect(page.getByTestId('journal-source-row').filter({ hasText: title })).toHaveCount(0)
   }

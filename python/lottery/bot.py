@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 import requests
 
 from . import notify
+from .clock import moscow
 from .fsutil import write_text
 from .games import data_dir, get_game
 from .journal import ARCHIVED, LOWER, SOURCES, load
@@ -77,7 +78,7 @@ def app_status() -> str:
         lines.append(notify.esc(v2compare.summary()))
     except Exception:  # noqa: BLE001 — строка о находках не должна ломать ответ
         pass
-    lines.append(f"Проверено {datetime.now():%d.%m %H:%M}")
+    lines.append(f"Проверено {moscow():%d.%m %H:%M}")
     return "\n".join(lines)
 
 
@@ -99,8 +100,9 @@ def game_stats(slug: str, now: datetime | None = None) -> tuple[str, list[str]]:
     источники, у которых есть прогноз на ближайшие тиражи."""
     from .botstats import game_report
     title = get_game(slug).title
-    has = [s for s in SOURCES if any(e["source"] == s and e["status"] == "pending" for e in load(slug)["entries"])]
-    return f"<b>{notify.esc(title)}</b>\n{game_report(slug, now)}", has
+    by = nearest(slug, now)[2]
+    has = [s for s in SOURCES if s in by]
+    return f"<b>{notify.esc(title)}</b>\n{game_report(slug, now or moscow())}", has
 
 
 def _left(delta: timedelta) -> str:
@@ -117,16 +119,12 @@ def method_forecast(slug: str, source: str, now: datetime | None = None) -> str:
     """Время до ближайшего тиража и числа метода на него (из журнала)."""
     from .drawfile import load_game_data
     from .journal import target_draw
-    now = now or datetime.now()
+    now = now or moscow()
     title = get_game(slug).title
     head = f"<b>{notify.esc(title)}</b> — {notify.SHORT.get(source, '')} {notify.esc(SOURCES.get(source, source))}"
-    pending = sorted((e for e in load(slug)["entries"] if e["source"] == source and e["status"] == "pending"),
-                     key=lambda e: e["draw_no"])
-    try:
-        target = target_draw(load_game_data(get_game(slug)), now)
-    except (ValueError, OSError):
-        target = {"no": None, "date": None}
-    entry = next((e for e in pending if target["no"] is None or e["draw_no"] >= target["no"]), None)
+    no, when, by = nearest(slug, now)
+    target = {"no": no, "date": when}
+    entry = by.get(source)
     lines = [head]
     if target.get("date"):
         lines.append(f"Ближайший тираж №{target['no']} — {_left(target['date'] - now)} ({target['date']:%d.%m %H:%M})")
@@ -168,17 +166,17 @@ def nearest(slug: str, now: datetime | None = None) -> tuple[int | None, datetim
     """Ближайший тираж игры: (номер, время, {метод: запись журнала с прогнозом на него})."""
     from .drawfile import load_game_data
     from .journal import target_draw
-    now = now or datetime.now()
+    now = now or moscow()
     try:
         target = target_draw(load_game_data(get_game(slug)), now)
-    except (ValueError, OSError):
+    except (ValueError, OSError, IndexError):
         target = {"no": None, "date": None}
-    pending = sorted((e for e in load(slug)["entries"] if e["status"] == "pending"
+    pending = sorted((e for e in load(slug)["entries"] if e["status"] == "pending" and not e.get("shadow")
                       and (target["no"] is None or e["draw_no"] >= target["no"])), key=lambda e: e["draw_no"])
     # номер — тиража, на который есть прогнозы (он может быть дальше расчётного ближайшего)
     first = pending[0]["draw_no"] if pending else None
     no = first if first is not None else target["no"]
-    return no, target.get("date") if no == target["no"] else None, {e["source"]: e for e in pending if e["draw_no"] == first}
+    return no, target.get("date") if no == target["no"] else None, {e["source"]: e for e in sorted(pending, key=lambda e: e.get("made_at", "")) if e["draw_no"] == first}
 
 
 def next_draw_block(slug: str, now: datetime | None = None) -> str:
@@ -186,7 +184,7 @@ def next_draw_block(slug: str, now: datetime | None = None) -> str:
     Ф, К и Б, и «редкая комбинация»."""
     from . import rarity
     from .games import results_dir
-    now = now or datetime.now()
+    now = now or moscow()
     no, when, by = nearest(slug, now)
     if no is None:
         return ""
@@ -359,26 +357,40 @@ class Api:
         return r.json()
 
 
-def handle(update: dict, api, chat_id: str) -> None:
+def _checked(api, method, **params):
+    result = api.call(method, **params)
+    if not result.get("ok"):
+        raise RuntimeError(f"{method}: {result.get('error_code')} {result.get('description', '')}")
+    return result.get("result")
+
+
+def handle(update: dict, api, chat_id: str, log=print) -> None:
     """Обрабатывает одно обновление. Чужие чаты игнорируются."""
     cb = update.get("callback_query")
     if cb:
         msg = cb.get("message") or {}
         if str((msg.get("chat") or {}).get("id")) != str(chat_id):
             return
+        try:
+            _checked(api, "answerCallbackQuery", callback_query_id=cb["id"], read_timeout=3)
+        except (requests.RequestException, ValueError, RuntimeError) as exc:
+            log(f"answerCallbackQuery: {type(exc).__name__}")
         text, kb = route(cb.get("data") or "")
-        api.call("answerCallbackQuery", callback_query_id=cb["id"])
         res = api.call("editMessageText", chat_id=chat_id, message_id=msg.get("message_id"), text=text,
                        parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
         # «message is not modified» — нажали ту же кнопку: это не ошибка
         if not res.get("ok") and "not modified" not in str(res.get("description", "")):
-            api.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb,
+            _checked(api, "sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb,
                      disable_web_page_preview=True)
         return
     msg = update.get("message")
-    if msg and str((msg.get("chat") or {}).get("id")) == str(chat_id):
+    if msg and str((msg.get("chat") or {}).get("id")) != str(chat_id):
+        if str(msg.get("text", "")).startswith("/menu"):
+            log("/menu из другого чата: проверьте TELEGRAM_CHAT_ID")
+        return
+    if msg:
         text, kb = main_menu()
-        api.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
+        _checked(api, "sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
 
 
 def run(stop=lambda: False, api=None, log=print) -> None:
@@ -388,9 +400,16 @@ def run(stop=lambda: False, api=None, log=print) -> None:
         raise RuntimeError("Telegram не настроен: задайте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID в .env")
     api = api or Api(cfg)
     try:
-        api.call("setMyCommands", commands=[{"command": "menu", "description": "Меню: статус, игры, уведомления"}])
-    except requests.RequestException:
-        pass
+        _checked(api, "setMyCommands", commands=[{"command": "menu", "description": "Меню: статус, игры, уведомления"}])
+        chat = str(cfg["chat_id"])
+        if chat.isdecimal() and int(chat) > 0:
+            button = _checked(api, "getChatMenuButton", chat_id=int(chat))
+            if button and button.get("type") == "default":
+                default = _checked(api, "getChatMenuButton")
+                if default and default.get("type") != "web_app":
+                    _checked(api, "setChatMenuButton", chat_id=int(chat), menu_button={"type": "commands"})
+    except (requests.RequestException, ValueError, RuntimeError) as exc:
+        log(f"Настройка меню Telegram: {notify.scrub(str(exc))}")
     offset = None
     log("Бот слушает Telegram. Напишите ему /menu")
     while not stop():
@@ -402,12 +421,13 @@ def run(stop=lambda: False, api=None, log=print) -> None:
             time.sleep(10)
             continue
         if not res.get("ok"):
-            log(f"Telegram: {res.get('description')}")
+            hint = " Проверьте webhook и второй экземпляр бота." if res.get("error_code") == 409 else ""
+            log(f"getUpdates: {res.get('error_code')} {res.get('description')}{hint}")
             time.sleep(10)
             continue
         for u in res.get("result", []):
             offset = u["update_id"] + 1
             try:
-                handle(u, api, cfg["chat_id"])
+                handle(u, api, cfg["chat_id"], log)
             except Exception as exc:  # noqa: BLE001 — одно нажатие не должно ронять бота
                 log(f"ошибка обработки: {type(exc).__name__}: {notify.scrub(str(exc))}")

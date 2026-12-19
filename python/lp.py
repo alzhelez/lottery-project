@@ -273,14 +273,13 @@ def journal_record(data, source: str, numbers, detail: str, draw_no: int | None 
     if source in ARCHIVED and not ARCHIVE_RUN:
         return
     items = []
-    for t in forecast_targets(data, draw_no, mechanism):
-        if data.game.slug == "4x20" and source == "least_v2" and t["mechanism"] == "L":
-            continue
+    targets = forecast_targets(data, draw_no, mechanism)
+    for t in targets:
         nums = ordered_prediction(data, numbers, t["no"], t["mechanism"]) if ordered else [sorted(b) for b in numbers]
         items.append((t["no"], nums))
     if not items:
         return
-    record_many(data, source, items, detail, ordered=ordered)
+    record_many(data, source, items, detail, ordered=ordered, mechanisms={t["no"]: t["mechanism"] for t in targets})
     if source not in FAMILIES:
         record_final(data)
         try:
@@ -303,9 +302,16 @@ def record_final(data) -> dict[int, list[list[int]]]:
     from lottery import trust
     from lottery.journal import FAMILIES, load, record_many, target_draw
     pending: dict[int, dict[str, list]] = {}
+    mechanisms = {}
+    shadow = set()
     for e in load(data.game.slug)["entries"]:
         if e["status"] == "pending" and e["draw_no"] > data.draws[-1].no:
-            pending.setdefault(e["draw_no"], {})[e["source"]] = e["numbers"]
+            no = e["draw_no"]
+            if e.get("mechanism"):
+                mechanisms[no] = e["mechanism"]
+            if e.get("shadow"):
+                shadow.add((no, e["source"]))
+            pending.setdefault(no, {})[e["source"]] = e["numbers"]
     table = trust.load_trust()
     w = trust.weights(data.game.slug, table)
     rows = (table.get("games") or {}).get(data.game.slug, {}).get("sources", {})
@@ -313,19 +319,26 @@ def record_final(data) -> dict[int, list[list[int]]]:
     nearest = target_draw(data)["no"]
     out = {}
     for final in FAMILIES:                            # «Ф» — по К, Б, Н; «Ф2» — по К2, Б2, Н2
-        done = {}
+        done, details, forced = {}, {}, set()
         for no, by_source in pending.items():
             had = by_source.get(final)
-            if had is not None and no < nearest:
-                continue                              # тираж уже мог пройти — прежняя запись остаётся
-            numbers = trust.final_numbers(by_source, blocks, w, final)
-            if numbers and numbers != had:
+            if no < nearest:
+                continue
+            active = {s: v for s, v in by_source.items() if (no, s) not in shadow}
+            numbers = trust.final_numbers(active, blocks, w, final)
+            if not numbers and shadow:
+                # Keep measuring the ensemble even if every positive voter is sidelined.
+                active = by_source
+                numbers = trust.final_numbers(active, blocks, w, final)
+                forced.add(no)
+            if numbers and (numbers != had or (no in forced and (no, final) not in shadow)):
                 done[no] = numbers
+                details[no] = trust.final_detail(active, w, rows, final)
         if done:
-            any_sources = max(pending.values(), key=len)
-            record_many(data, final, sorted(done.items()), trust.final_detail(any_sources, w, rows, final), ordered=False)
+            record_many(data, final, sorted(done.items()), details, ordered=False,
+                        mechanisms=mechanisms, force_shadow=forced)
         if final == "final":
-            out = done
+            out = {no: nums for no, nums in done.items() if no not in forced}
     return out
 
 
@@ -831,6 +844,14 @@ def auto_once(args) -> dict:
         from lottery.journal import load as load_journal
         for slug, p in predictions.items():
             entries = [e for e in load_journal(slug)["entries"] if e["status"] == "pending" and e["draw_no"] == p.get("next_no")]
+            if slug == "4x20":
+                from lottery.bot import nearest
+                no, _, by = nearest(slug)
+                entries = list(by.values())
+                p["next_no"] = no or p["next_no"]
+                p.pop("godmode_no", None)
+                for key, source in (("consensus", "analysis_consensus"), ("godmode", "godmode"), ("least", "least")):
+                    p[key] = by.get(source, {}).get("numbers")
             p["final"] = next((e["numbers"] for e in entries if e["source"] == "final"), None)
             # версия 2 — из журнала: те же числа, что будут сверены
             p["v2"] = {e["source"]: e["numbers"] for e in entries if e["source"].endswith("_v2")}
@@ -913,19 +934,31 @@ def run_retro(log, slugs: list[str] | None = None, days: int = 7, godmode_budget
 
 def cmd_bot(args) -> None:
     """Telegram-бот с кнопками (lottery/bot.py): слушает бота, пока окно открыто. Один экземпляр."""
-    from lottery import bot
+    from lottery import bot, notify
     from lottery.games import data_dir
+    def log(message):
+        message = notify.scrub(message)
+        for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_PROXY"):
+            secret = os.environ.get(key, "").strip()
+            if secret:
+                message = message.replace(secret, "***")
+        say(f"{datetime.now():%H:%M:%S} {message}")
+        try:
+            notify._log(f"bot: {message}")
+        except OSError:
+            pass
+
     lock = data_dir() / "bot.lock"
     if _lock_alive(lock):
-        say("Бот уже запущен — второй экземпляр не нужен.")
+        log("Бот уже запущен — второй экземпляр не нужен.")
         return
     save_json(lock, {"pid": os.getpid(), "started_at": datetime.now().isoformat(timespec="seconds")})
     try:
-        bot.run(log=lambda m: say(f"{datetime.now():%H:%M:%S} {m}"))
+        bot.run(log=log)
     except KeyboardInterrupt:
         pass
     except RuntimeError as exc:
-        say(str(exc))
+        log(str(exc))
     finally:
         lock.unlink(missing_ok=True)
 
@@ -1918,6 +1951,10 @@ def cmd_numeric_train(args) -> None:
         prefix_unchanged = bool(
             existing and existing.get("replay_prefix_fingerprint")
             and existing.get("version") == MODEL_VERSION
+            and existing.get("diagnostic_grid") == 1
+            and existing.get("refit_every") == args.refit_every
+            and all(d.get("min_train_draws") == args.min_train_draws
+                    for blocks in existing.get("diagnostics", {}).values() for d in blocks.values())
             and existing.get("replay_prefix_fingerprint") ==
                 _history_prefix_fingerprint(history, int(existing.get("last_no") or 0))
         )
@@ -1946,7 +1983,7 @@ def cmd_numeric_train(args) -> None:
             else:
                 model = train_walk_forward(replay, min_train_draws=args.min_train_draws,
                                            refit_every=args.refit_every, progress=fit_progress)
-            model.update({"game": args.game, "trained_at": datetime.now().isoformat(timespec="seconds"),
+            model.update({"game": args.game, "diagnostic_grid": 1, "trained_at": datetime.now().isoformat(timespec="seconds"),
                           "replay_draws": len(replay), "refit_every": args.refit_every,
                           "training_mode": "incremental_update" if update_existing else "full_rebuild",
                           "replay_prefix_fingerprint": _history_prefix_fingerprint(history, latest_no)})
@@ -1993,6 +2030,13 @@ def cmd_numeric_scheduled(args) -> None:
                 log_file.write(f"{game}: обучение пропущено — {exc}\n")
 
 
+def cmd_next_visible(args):
+    from lottery.bot import nearest
+    no, when, by = nearest(args.game)
+    emit({"type": "result", "no": no, "date": when.isoformat() if when else None,
+          "visible": list(by)})
+
+
 def cmd_numeric_diagnostics(args) -> None:
     from lottery.games import results_dir
     try:
@@ -2000,7 +2044,12 @@ def cmd_numeric_diagnostics(args) -> None:
     except (OSError, ValueError):
         raise SystemExit("Числовая метамодель ещё не обучена.")
     timing = _read_json(results_dir(args.game) / "numeric_predict_timing.json")
+    from lottery import journal
+    from lottery.selection import Selection
+    selection = (Selection.from_entries(journal.load(args.game)["entries"], float("inf")).report()
+                 if args.game == "4x20" else {})
     emit({"type": "result", "numeric_diagnostics": {
+        "method_selection": selection,
         "trained_through": model.get("last_no"), "trained_from": model.get("first_no"),
         "draws": model.get("draws"), "replay_draws": model.get("replay_draws"),
         "installations": model.get("installations", []), "diagnostics": model.get("diagnostics", {}),
@@ -2074,8 +2123,24 @@ def cmd_numeric_predict(args) -> None:
     persist()
 
     history = stage("load_history", lambda: load_history(args.game))
-    if not history:
-        raise SystemExit("История прогнозов ещё не построена.")
+    def validate_request():
+        if not history:
+            raise SystemExit("История прогнозов ещё не построена.")
+        if model.get("version") != MODEL_VERSION:
+            raise SystemExit("Для новой калибровки нажмите «Обучить числовой ИИ». Сохранённые фрагменты будут использованы повторно.")
+        last_no = model.get("last_no")
+        if type(last_no) is not int or last_no < 1:
+            raise SystemExit("В модели нет корректного номера последнего тиража обучения.")
+        if target_draw <= last_no:
+            raise SystemExit(f"Модель обучена по тираж №{last_no}. Для №{target_draw} нужна модель, обученная до этого тиража.")
+        try:
+            request = json.loads(args.predictions_json)
+        except (TypeError, ValueError):
+            raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
+        if not isinstance(request, dict) or not isinstance(request.get("rows"), dict):
+            raise SystemExit("Ожидается объект rows с прогнозами методов.")
+        return request
+
     try:
         model = stage(
             "load_numeric_model",
@@ -2083,12 +2148,7 @@ def cmd_numeric_predict(args) -> None:
         )
     except (OSError, ValueError):
         raise SystemExit("Числовой ИИ ещё не обучен. Нажмите «Обучить числовой ИИ».")
-    try:
-        if model.get("version") == 2 and MODEL_VERSION != 2:
-            raise SystemExit("Для новой калибровки нажмите «Обучить числовой ИИ». Сохранённые фрагменты будут использованы повторно.")
-        incoming = json.loads(args.predictions_json)
-    except (TypeError, ValueError):
-        raise SystemExit("Не удалось разобрать текущие числовые прогнозы пяти гипотез.")
+    incoming = stage("validate_request", validate_request)
 
     events = stage(
         "prediction_events_before",
@@ -2416,6 +2476,7 @@ def main() -> None:
     p.add_argument("--every", type=float, default=0.0, help="повторять каждые N часов (для Docker)")
     p.add_argument("--skip-fetch", action="store_true")
     p.add_argument("--skip-scan", action="store_true")
+    sub.add_parser("next-visible").add_argument("--game", required=True)
     sub.add_parser("bot", help="Telegram-бот с кнопками: статус приложения, игры, методы, уведомления")
     p = sub.add_parser("retro", help="ретро-проверка: прогнозы всех методов на каждый тираж последней недели")
     p.add_argument("--game", action="append")
@@ -2462,7 +2523,7 @@ def main() -> None:
                 "tickets": cmd_tickets, "export": cmd_export, "diagnose": cmd_diagnose, "telegram": cmd_telegram,
                 "rules": cmd_rules, "nextdraw": cmd_nextdraw, "chaos": cmd_chaos, "archive": cmd_archive,
                 "repeats": cmd_repeats, "mytickets": cmd_mytickets, "backup": cmd_backup,
-                "godmode-all": cmd_godmode_all, "retro": cmd_retro, "bot": cmd_bot, "reset-game": cmd_reset_game,}
+                "godmode-all": cmd_godmode_all, "retro": cmd_retro, "bot": cmd_bot, "next-visible": cmd_next_visible, "reset-game": cmd_reset_game,}
     try:
         handlers[args.cmd](args)
     except SystemExit as exc:

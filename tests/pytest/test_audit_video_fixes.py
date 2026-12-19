@@ -113,7 +113,8 @@ def test_mechanical_filter_per_target(monkeypatch):
         journal, "record_many", lambda d, s, items, *args, **kw: written.extend(items)
     )
     lp.journal_record(data, "least_v2", [[1, 2, 3, 4]] * 2, "", ordered=False)
-    assert [no for no, _ in written] == [3]
+    # Both targets must still be scored, including a temporarily disabled method.
+    assert [no for no, _ in written] == [2, 3]
 
 
 def test_conflicting_legacy_draw(data_dir):

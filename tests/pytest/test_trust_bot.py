@@ -330,3 +330,51 @@ def test_history_covers_whole_archive_without_lookahead():
     for s in ("analysis_best", "analysis_consensus", "least", "golden", "final"):
         for no in expect[:151]:
             assert again[s][no] == rows[s][no], (s, no)
+
+
+def test_menu_ack_timeout_still_edits():
+    calls = []
+
+    class TimeoutApi:
+        def call(self, method, **kwargs):
+            calls.append(method)
+            if method == "answerCallbackQuery":
+                raise bot.requests.Timeout()
+            assert "Лотерейный анализатор" in kwargs["text"]
+            return {"ok": True}
+
+    cb = {"id": "c", "data": "menu", "message": {"chat": {"id": 42}, "message_id": 1}}
+    bot.handle({"callback_query": cb}, TimeoutApi(), "42")
+    assert calls == ["answerCallbackQuery", "editMessageText"]
+
+
+def test_menu_registration_and_rejected_message(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:x")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    calls, messages = [], []
+
+    class TestApi:
+        def call(self, method, **kwargs):
+            calls.append(method)
+            if method == "getChatMenuButton":
+                return {"ok": True, "result": {"type": "default"}}
+            if method == "setChatMenuButton":
+                assert kwargs == {"chat_id": 42, "menu_button": {"type": "commands"}}
+            if method == "getUpdates":
+                return {"ok": True, "result": [{"update_id": 1, "message": {"chat": {"id": 42}, "text": "/menu"}}]}
+            if method == "sendMessage":
+                return {"ok": False, "error_code": 403, "description": "blocked"}
+            return {"ok": True}
+
+    bot.run(lambda: "getUpdates" in calls, TestApi(), messages.append)
+    assert "setChatMenuButton" in calls
+    assert any("sendMessage: 403" in m for m in messages)
+
+
+def test_bot_log_without_terminal(monkeypatch, data_dir):
+    import lp
+    monkeypatch.setattr(lp, "PRETTY", False)
+    monkeypatch.setattr(bot, "run", lambda log: log("test bot123:abc"))
+    lp.cmd_bot(None)
+    content = (data_dir / "logs" / "telegram.log").read_text(encoding="utf-8")
+    assert "test bot***" in content and "123:abc" not in content

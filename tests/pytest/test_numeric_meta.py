@@ -825,3 +825,42 @@ def test_predict_reuses_peer_activity_cache_across_calibration_targets():
             assert actual.raw_predictions[row][model].bits == expected.raw_predictions[row][model].bits
             assert (actual.raw_predictions[row][model].bit_probabilities
                     == expected.raw_predictions[row][model].bit_probabilities)
+
+
+@pytest.mark.parametrize("cut", [5, 13, 17])
+def test_incremental_grid_matches_one_pass(cut):
+    from lottery.numeric_meta import update_walk_forward
+    draws = [_draw(n) for n in range(1, 25)]
+    full = train_walk_forward(draws, 12, 5)
+    partial = train_walk_forward(draws[:cut], 12, 5)
+    updated = update_walk_forward(partial, draws, 12, 5)
+    for block in ("0", "1"):
+        expected = full["diagnostics"]["U1"][block]
+        actual = updated["diagnostics"]["U1"][block]
+        for metric in ("walk_forward_draws", "walk_forward_hits", "walk_forward_samples", "walk_forward_brier"):
+            assert actual[metric] == pytest.approx(expected[metric])
+    assert full["models"] == updated["models"]
+
+
+def test_reject_out_of_domain_result():
+    draw = _draw(42)
+    draw["actual"][1][-1] = 50
+    with pytest.raises(ValueError, match="outside domain"):
+        make_examples([draw])
+
+
+@pytest.mark.parametrize("target", [299, 300])
+def test_numeric_predict_blocks_leaked_coefficients(monkeypatch, data_dir, target):
+    import json
+    from types import SimpleNamespace
+    import lp
+    from lottery import history, numeric_meta
+
+    monkeypatch.setattr(history, "load", lambda slug: {"version": 1})
+    folder = data_dir / "results" / "4x20"
+    folder.mkdir(parents=True)
+    (folder / "numeric_meta.json").write_text(json.dumps({"version": numeric_meta.MODEL_VERSION, "last_no": 300}))
+    with pytest.raises(SystemExit, match="№300"):
+        lp.cmd_numeric_predict(SimpleNamespace(game="4x20", draw_no=target, predictions_json='{"rows":{}}'))
+    timing = json.loads((folder / "numeric_predict_timing.json").read_text(encoding="utf-8"))
+    assert timing["failed_stage"] == "validate_request"
